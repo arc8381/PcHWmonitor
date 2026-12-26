@@ -58,7 +58,7 @@ import com.Obscrum.pchwmonitor.R
 import com.Obscrum.pchwmonitor.data.SetupInfo
 import com.Obscrum.pchwmonitor.data.network.ConnectionState
 import com.Obscrum.pchwmonitor.ui.components.EmptyStateCta
-import com.Obscrum.pchwmonitor.ui.dashboard.DashboardScreen
+import com.Obscrum.pchwmonitor.ui.dashboard.OneUiDashboard
 import com.Obscrum.pchwmonitor.ui.servers.ServerEditScreen
 import com.Obscrum.pchwmonitor.ui.servers.ServerEditViewModel
 import com.Obscrum.pchwmonitor.ui.servers.ServerSetupInfoDialog
@@ -77,7 +77,6 @@ private data class NavItem(
 
 private val items = listOf(
     NavItem("dashboard", R.string.tab_dashboard, Icons.Filled.Home),
-    NavItem("history", R.string.tab_history, Icons.Filled.ShowChart),
     NavItem("settings", R.string.tab_settings, Icons.Filled.Settings),
 )
 
@@ -99,7 +98,8 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
         Scaffold(
             modifier = modifier,
             bottomBar = {
-                if (!landscape || !navHidden) {
+                val route = navController.currentBackStackEntryAsState().value?.destination?.route
+                if (!landscape || route != "dashboard") {
                     val backStackEntry by navController.currentBackStackEntryAsState()
                     val currentDestination = backStackEntry?.destination
                     Box(
@@ -192,79 +192,24 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
                                     }
                                 }
                             }
-                            DashboardScreen(
+                            OneUiDashboard(
                                 status = activeStatus,
-                                connection = activeConnection ?: ConnectionState.DISCONNECTED,
-                                chartWindowSeconds = chartWindowSeconds,
-                                layout = dashboardLayout,
-                                onLayoutChange = viewModel::setDashboardLayout,
-                                editMode = editMode,
-                                onEditModeChange = { editMode = it },
-                                labelMenuHide = stringResource(R.string.menu_hide),
-                                labelMenuPin = stringResource(R.string.menu_pin),
-                                labelMenuUnpin = stringResource(R.string.menu_unpin),
-                                labelMenuEdit = stringResource(R.string.menu_edit_layout),
-                                labelMenuFpsDetails = stringResource(R.string.fps_details_title),
-                                labelEditDone = stringResource(R.string.edit_done),
-                                labelEditCancel = stringResource(R.string.edit_cancel),
-                                labelHiddenCards = stringResource(R.string.hidden_cards),
-                                labelCardWidthHalf = stringResource(R.string.card_width_half),
-                                labelCardWidthFull = stringResource(R.string.card_width_full),
-                                labelConnecting = stringResource(R.string.connecting),
-                                labelConnected = stringResource(R.string.connected),
-                                labelDisconnected = stringResource(R.string.disconnected),
-                                labelCpu = stringResource(R.string.cpu),
-                                labelCpuTemp = stringResource(R.string.cpu_temp),
-                                labelUsage = stringResource(R.string.usage),
-                                labelClock = stringResource(R.string.core_clock),
-                                labelPower = stringResource(R.string.power),
-                                labelCores = stringResource(R.string.cores),
-                                labelGpuTemp = stringResource(R.string.gpu_temp),
-                                labelHotspot = stringResource(R.string.gpu_hotspot),
-                                labelVram = stringResource(R.string.vram),
-                                labelCoreClock = stringResource(R.string.core_clock),
-                                labelMemClock = stringResource(R.string.mem_clock),
-                                labelIntegratedGpu = stringResource(R.string.label_integrated_gpu),
-                                labelRam = stringResource(R.string.ram),
-                                labelRamUsed = stringResource(R.string.ram_used),
-                                labelNoData = stringResource(R.string.no_data),
-                                labelFps = stringResource(R.string.fps_card_title),
-                                labelFpsAvg = stringResource(R.string.fps_avg),
-                                labelFpsOnePercentLow = stringResource(R.string.fps_1pct_low),
-                                labelFpsDetails = stringResource(R.string.fps_details_title),
-                                labelFpsHint = stringResource(R.string.fps_hint),
-                                labelDisk = stringResource(R.string.disk_card_title),
-                                labelDiskRead = stringResource(R.string.disk_read),
-                                labelDiskWrite = stringResource(R.string.disk_write),
-                                labelDiskUsage = stringResource(R.string.disk_usage),
-                                labelNet = stringResource(R.string.net_card_title),
-                                labelNetDownload = stringResource(R.string.net_download),
-                                labelNetUpload = stringResource(R.string.net_upload),
-                                labelFan = stringResource(R.string.fan_card_title),
-                                labelDefaultServerName = stringResource(R.string.default_server_name),
-                                customBackgroundBitmap = customBackgroundBitmap,
-                                glassmorphism = glassmorphism,
+                                title = servers.firstOrNull { it.id == activeServerId }?.name?.ifBlank { null }
+                                    ?: activeStatus?.pc?.name ?: stringResource(R.string.default_server_name),
+                                connectionLabel = stringResource(
+                                    when (activeConnection) {
+                                        ConnectionState.CONNECTED -> R.string.connected
+                                        ConnectionState.CONNECTING -> R.string.connecting
+                                        else -> R.string.disconnected
+                                    },
+                                ),
+                                connected = activeConnection == ConnectionState.CONNECTED,
+                                landscape = landscape,
                             )
                         }
                     }
                 }
-                composable("history") {
-                    HistoryScreen(
-                        loadSamples = { start -> viewModel.historySamples(start) },
-                        metricLabels = mapOf(
-                            HistoryMetric.CPU_TEMP to stringResource(R.string.metric_cpu_temp),
-                            HistoryMetric.CPU_USAGE to stringResource(R.string.metric_cpu_usage),
-                            HistoryMetric.GPU_TEMP to stringResource(R.string.metric_gpu_temp),
-                            HistoryMetric.GPU_USAGE to stringResource(R.string.metric_gpu_usage),
-                            HistoryMetric.GPU_HOTSPOT to stringResource(R.string.metric_gpu_hotspot),
-                            HistoryMetric.RAM_USAGE to stringResource(R.string.metric_ram_usage),
-                        ),
-                        labelLastHour = stringResource(R.string.last_hour),
-                        labelMin = stringResource(R.string.min),
-                        labelMax = stringResource(R.string.max),
-                        labelNoData = stringResource(R.string.no_data),
-                    )
-                }
+
                 composable("settings") {
                     val settings by viewModel.settings.collectAsState()
                     val glassmorphism by viewModel.glassmorphism.collectAsState()
@@ -404,20 +349,7 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
-        if (landscape && navHidden) {
-            IconButton(
-                onClick = { navHidden = false },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 8.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), CircleShape),
-            ) {
-                Icon(
-                    Icons.Filled.ArrowDropUp,
-                    contentDescription = stringResource(R.string.nav_show),
-                )
-            }
-        }
+
         // Cert trust dialog
         val pendingCertHash by viewModel.pendingCertHash.collectAsState()
         if (pendingCertHash != null) {
