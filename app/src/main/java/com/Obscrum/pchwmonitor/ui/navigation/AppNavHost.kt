@@ -1,5 +1,7 @@
 package com.Obscrum.pchwmonitor.ui.navigation
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,8 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
@@ -100,24 +100,49 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
             modifier = modifier,
             bottomBar = {
                 if (!landscape || !navHidden) {
-                    NavigationBar {
-                        val backStackEntry by navController.currentBackStackEntryAsState()
-                        val currentDestination = backStackEntry?.destination
-                        items.forEach { item ->
-                            NavigationBarItem(
-                                selected = currentDestination?.hierarchy?.any { it.route == item.route } == true,
-                                onClick = {
-                                    navController.navigate(item.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
+                    val backStackEntry by navController.currentBackStackEntryAsState()
+                    val currentDestination = backStackEntry?.destination
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shadowElevation = 8.dp,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                items.forEach { item ->
+                                    val selected = currentDestination?.hierarchy?.any { it.route == item.route } == true
+                                    Surface(
+                                        onClick = {
+                                            navController.navigate(item.route) {
+                                                popUpTo(navController.graph.findStartDestination().id) {
+                                                    saveState = true
+                                                }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            Icon(item.icon, contentDescription = null)
+                                            Text(stringResource(item.labelRes), style = MaterialTheme.typography.labelSmall)
                                         }
-                                        launchSingleTop = true
-                                        restoreState = true
                                     }
-                                },
-                                icon = { Icon(item.icon, contentDescription = null) },
-                                label = { Text(stringResource(item.labelRes)) },
-                            )
+                                }
+                            }
                         }
                     }
                 }

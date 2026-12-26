@@ -55,7 +55,7 @@ fun RamCard(
                 compact = compact,
             )
             FilledBar(valuePct = ram?.usagePct ?: 0f, color = color)
-            StatRow(labelClock, formatMhz(ram?.clockMhz), compact = compact)
+            StatRow("Speed", formatMhz(ram?.clockMhz), compact = compact)
             Text(
                 text = "${(ram?.usagePct ?: 0f).toInt()} %",
                 style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
@@ -83,4 +83,4 @@ fun RamCard(
 
 private fun formatGb(used: Float?, total: Float?): String =
     if (used == null || total == null) "--" else "${used.toInt()} / ${total.toInt()} GB"
-private fun formatMhz(v: Float?): String = if (v == null) "--" else "${v.toInt()} MHz"
+private fun formatMhz(v: Float?): String = if (v == null) "--" else "${v.toInt()} MT/s"

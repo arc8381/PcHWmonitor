@@ -1,5 +1,6 @@
 package com.Obscrum.pchwmonitor.ui.components
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -33,27 +34,29 @@ fun ConnectionBar(
         ConnectionState.CONNECTING -> WarningAmber to labelConnecting
         ConnectionState.DISCONNECTED -> ErrorRed to labelDisconnected
     }
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 20.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = if (serverName.isNullOrBlank()) label else serverName,
+            style = MaterialTheme.typography.displaySmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 6.dp),
+        ) {
             androidx.compose.foundation.layout.Box(
                 modifier = Modifier
                     .padding(end = 8.dp)
-                    .size(10.dp)
+                    .size(8.dp)
                     .background(color, CircleShape),
             )
-            Text(text = label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
-        }
-        if (!serverName.isNullOrBlank()) {
             Text(
-                text = serverName,
-                style = MaterialTheme.typography.labelMedium,
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

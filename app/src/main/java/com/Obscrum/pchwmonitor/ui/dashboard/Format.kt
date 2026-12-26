@@ -8,3 +8,6 @@ fun formatSpeed(mb: Float?): String = when {
     mb >= 1f -> String.format(Locale.US, "%.1f MB/s", mb)
     else -> String.format(Locale.US, "%.0f KB/s", mb * 1024f)
 }
+
+fun shortGpuName(name: String): String =
+    name.replace("(R)", "").replace("(TM)", "").removePrefix("Intel ").removeSuffix(" Graphics").trim()

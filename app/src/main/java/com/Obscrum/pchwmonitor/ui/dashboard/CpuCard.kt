@@ -103,6 +103,7 @@ fun CpuCard(
                     StatRow(labelUsage, formatPct(cpu?.usagePct))
                     StatRow(labelClock, formatMhz(cpu?.clockMhz))
                     StatRow(labelPower, formatPower(cpu?.powerW))
+                    FanRows(fans, "CPU", false)
                     FilledBar(
                         valuePct = cpu?.usagePct ?: 0f,
                         color = TemperatureColor.forUsage(cpu?.usagePct ?: 0f),
@@ -111,7 +112,7 @@ fun CpuCard(
                 }
             }
         }
-        FanRows(fans, "CPU", compact)
+        if (compact) FanRows(fans, "CPU", true)
         if (!compact) {
             LineChart(
                 points = points,

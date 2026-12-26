@@ -60,7 +60,7 @@ fun DiskCard(
             )
             FilledBar(valuePct = disk?.usagePct ?: 0f, color = TemperatureColor.forUsage(disk?.usagePct ?: 0f))
             Text(
-                text = "$labelRead ${formatSpeed(disk?.readMbPerSec)} · $labelWrite ${formatSpeed(disk?.writeMbPerSec)}",
+                text = "All disks · $labelRead ${formatSpeed(disk?.readMbPerSec)} · $labelWrite ${formatSpeed(disk?.writeMbPerSec)}",
                 style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

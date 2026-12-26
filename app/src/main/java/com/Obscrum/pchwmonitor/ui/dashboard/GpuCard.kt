@@ -44,7 +44,7 @@ fun GpuCard(
     glassmorphism: Boolean = false,
     fans: List<FanInfo>? = null,
 ) {
-    MetricCard(title = gpu?.name ?: titleFallback, modifier = modifier, compact = compact, menu = menu, glassmorphism = glassmorphism) {
+    MetricCard(title = gpu?.name?.let(::shortGpuName) ?: titleFallback, modifier = modifier, compact = compact, menu = menu, glassmorphism = glassmorphism) {
         val tempColor = TemperatureColor.forTemp(gpu?.tempC ?: 0f)
         val spark = remember(chartPoints) { RingBuffer(chartPoints) }
         var points by remember { mutableStateOf(listOf<Float>()) }
