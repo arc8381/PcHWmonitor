@@ -65,7 +65,7 @@ def test_status_message_serializes_new_v13_fields():
         fps=FpsInfo(name="game.exe", current=120.0, avg=117.3, onePercentLow=92.0),
     )
     data = json.loads(msg.model_dump_json())
-    assert data["disk"] == {"usagePct": 42.5, "readMbPerSec": 180.2, "writeMbPerSec": 64.1}
+    assert data["disk"] == {"usagePct": 42.5, "readMbPerSec": 180.2, "writeMbPerSec": 64.1, "drives": None}
     assert data["net"] == {"downloadMbPerSec": 12.4, "uploadMbPerSec": 3.2}
     assert data["fans"][1]["rpm"] == 800.0
     assert data["fps"]["onePercentLow"] == 92.0

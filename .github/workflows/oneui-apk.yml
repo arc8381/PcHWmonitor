@@ -1,0 +1,26 @@
+name: One UI APK
+on:
+  push:
+    branches: [oneui]
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Restore signing key
+        env:
+          KEY: ${{ secrets.SIGNING_KEY_B64 }}
+        run: |
+          test -n "$KEY" || { echo "Add the SIGNING_KEY_B64 secret first"; exit 1; }
+          echo "$KEY" | base64 -d > release.jks
+          printf 'storeFile=release.jks\nstorePassword=changeit\nkeyAlias=k\nkeyPassword=changeit\n' > key.properties
+      - run: chmod +x gradlew && ./gradlew :app:assembleRelease --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PcHwMonitor-oneui
+          path: app/build/outputs/apk/release/*.apk

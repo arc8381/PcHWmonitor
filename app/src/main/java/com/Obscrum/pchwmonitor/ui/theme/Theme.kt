@@ -9,6 +9,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.Obscrum.pchwmonitor.data.ThemeMode
 
@@ -42,6 +43,7 @@ fun PcHWMonitorTheme(
             val dynamicScheme = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             dynamicScheme
         }
+        paletteId == "default" -> PaletteDefinitions.schemeFor(paletteId, darkTheme).oneUi(darkTheme)
         else -> PaletteDefinitions.schemeFor(paletteId, darkTheme)
     }
 
@@ -49,5 +51,18 @@ fun PcHWMonitorTheme(
         colorScheme = colorScheme,
         typography = Typography,
         content = content
+    )
+}
+
+/** One UI style neutrals: true black or soft grey behind flat cards, blue accent. */
+private fun ColorScheme.oneUi(dark: Boolean): ColorScheme {
+    val background = if (dark) Color(0xFF000000) else Color(0xFFF2F2F4)
+    val card = if (dark) Color(0xFF171719) else Color(0xFFFFFFFF)
+    return copy(
+        primary = if (dark) Color(0xFF3E91FF) else Color(0xFF0381FE),
+        background = background,
+        surface = background,
+        surfaceContainer = card,
+        secondaryContainer = if (dark) Color(0xFF2B2B2F) else Color(0xFFE4E4E8),
     )
 }

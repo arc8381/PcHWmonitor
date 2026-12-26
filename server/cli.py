@@ -49,7 +49,7 @@ def main() -> None:
     parser.add_argument("--simulate", action="store_true", help="generate fake data instead of reading hardware")
     parser.add_argument("--source", choices=["auto", "http", "lib"], default="auto", help="data source: auto | http (LibreHardwareMonitor remote web server) | lib (embedded LibreHardwareMonitorLib)")
     parser.add_argument("--lhm-url", default="http://127.0.0.1:8085/data.json")
-    parser.add_argument("--interval", type=int, default=1000, help="broadcast interval in ms")
+    parser.add_argument("--interval", type=int, default=500, help="broadcast interval in ms")
     parser.add_argument("--fps-process", default=None, help="process name to measure FPS for (empty = auto)")
     parser.add_argument("--token", default=None, help="require clients to authenticate with this token")
     parser.add_argument("--ssl-cert", default=None, help="path to PEM certificate file for WSS, or 'auto' for self-signed")

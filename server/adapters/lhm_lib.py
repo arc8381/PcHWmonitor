@@ -1,4 +1,7 @@
+import functools
 import os
+import re
+import subprocess
 import platform
 import sys
 import time
@@ -10,6 +13,25 @@ import math
 from schema import CpuInfo, FanInfo, GpuInfo, PcInfo, RamInfo, StatusMessage
 
 logger = logging.getLogger("pchw.lhm_lib")
+
+_FAN_NAMES = {"Fan #1": "CPU Fan", "Fan #2": "Top Case Fan", "Fan #3": "Rear Case Fan"}
+
+
+@functools.lru_cache(maxsize=1)
+def _windows_ram_clock() -> float | None:
+    """Configured RAM data rate as Windows reports it; read once."""
+    if os.name != "nt":
+        return None
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "(Get-CimInstance Win32_PhysicalMemory).ConfiguredClockSpeed"],
+            capture_output=True, text=True, timeout=10,
+            creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        values = [float(v) for v in out.split() if v.isdigit() and int(v) > 0]
+        return min(values) if values else None
+    except Exception:
+        return None
 from adapters.lhm import _clock_max, _find, _find_first, _loads
 
 
@@ -75,6 +97,7 @@ class LhmLibAdapter:
         computer.IsCpuEnabled = True
         computer.IsGpuEnabled = True
         computer.IsMemoryEnabled = True
+        computer.IsMotherboardEnabled = True
         computer.Open()
         self._computer = computer
 
@@ -91,6 +114,13 @@ class LhmLibAdapter:
             cpu_node = _pick(hw.get("Cpu", []), "CPU")
             gpu_node = _pick(hw.get("GpuNvidia", []), "") or _pick(hw.get("GpuAmd", []), "")
             igpu_node = _pick(hw.get("GpuIntel", []), "")
+            # Discrete Intel Arc (A/B-series model number) belongs in the main GPU slot.
+            if gpu_node is None:
+                arc = next((n for n in hw.get("GpuIntel", [])
+                            if re.search(r"\bArc\b.*\b[AB]\d{3}", n.Name)), None)
+                if arc is not None:
+                    gpu_node = arc
+                    igpu_node = next((n for n in hw.get("GpuIntel", []) if n is not arc), None)
             mem_node = _pick(hw.get("Memory", []), "Total Memory")
 
             cpu = self._parse_cpu(cpu_node) if cpu_node else None
@@ -112,9 +142,9 @@ class LhmLibAdapter:
         return CpuInfo(
             name=node.Name,
             usagePct=_safe(_find(sensors, ("Load",), "cpu total")),
-            tempC=_safe(_find_first(sensors, ("Temperature",), "cpu package", "core max")),
+            tempC=_safe(_find_first(sensors, ("Temperature",), "cpu package", "core max", "tctl")),
             clockMhz=_safe(_find_first(sensors, ("Clock",), "core max") or _clock_max(sensors)),
-            powerW=_safe(_find_first(sensors, ("Power",), "cpu package", "cpu total power")),
+            powerW=_safe(_find_first(sensors, ("Power",), "cpu package", "cpu total power", "package")),
             loads=_loads(sensors),
         )
 
@@ -144,7 +174,7 @@ class LhmLibAdapter:
             usedGb=used,
             totalGb=total,
             usagePct=_safe(_find_first(sensors, ("Load",), "memory utilization", "memory")),
-            clockMhz=_safe(_find(sensors, ("Clock",), "memory clock")),
+            clockMhz=_safe(_find(sensors, ("Clock",), "memory clock")) or _windows_ram_clock(),
         )
 
     def _parse_fans(self, hw: dict) -> list[FanInfo] | None:
@@ -156,5 +186,9 @@ class LhmLibAdapter:
                         continue
                     rpm = _safe(sensor.get("Value"))
                     if rpm is not None:
-                        fans.append(FanInfo(label=sensor.get("Text"), rpm=round(rpm, 1)))
+                        name = sensor.get("Text")
+                        if str(node.HardwareType.ToString()) in ("SuperIO", "Motherboard"):
+                            name = _FAN_NAMES.get(name, name)
+                        if rpm > 0:
+                            fans.append(FanInfo(label=name, rpm=round(rpm, 1)))
         return fans or None

@@ -101,7 +101,7 @@ def _clock_max(sensors: list[dict]) -> float | None:
         if _sensor_type(sensor) != "Clock":
             continue
         text = str(sensor.get("Text", "")).lower()
-        if "p-core" in text or "e-core" in text:
+        if "p-core" in text or "e-core" in text or text.startswith(("core #", "cpu core #")):
             value = _num(sensor.get("Value"))
             if value is not None:
                 values.append(value)
@@ -163,9 +163,9 @@ class LhmAdapter:
         return CpuInfo(
             name=node.get("Text"),
             usagePct=_find(sensors, ("Load",), "cpu total"),
-            tempC=_find_first(sensors, ("Temperature",), "cpu package", "core max"),
+            tempC=_find_first(sensors, ("Temperature",), "cpu package", "core max", "tctl"),
             clockMhz=_find_first(sensors, ("Clock",), "core max") or _clock_max(sensors),
-            powerW=_find_first(sensors, ("Power",), "cpu package", "cpu total power"),
+            powerW=_find_first(sensors, ("Power",), "cpu package", "cpu total power", "package"),
             loads=_loads(sensors),
         )
 

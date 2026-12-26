@@ -40,7 +40,15 @@ class FanInfo(BaseModel):
     rpm: float | None = None
 
 
+class DriveInfo(BaseModel):
+    name: str
+    letters: str | None = None
+    readMbPerSec: float | None = None
+    writeMbPerSec: float | None = None
+
+
 class DiskInfo(BaseModel):
+    drives: list[DriveInfo] | None = None
     usagePct: float | None = None
     readMbPerSec: float | None = None
     writeMbPerSec: float | None = None

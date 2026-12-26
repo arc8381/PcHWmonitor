@@ -45,18 +45,18 @@ fun NetCard(
 
         Column(verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp)) {
             Text(
-                text = "${net?.downloadMbPerSec?.toInt() ?: "--"} ↓",
+                text = "↓ ${formatSpeed(net?.downloadMbPerSec)}",
                 style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "$labelDownload ${net?.downloadMbPerSec?.toInt() ?: "--"} · $labelUpload ${net?.uploadMbPerSec?.toInt() ?: "--"} MB/s",
+                text = "$labelDownload ${formatSpeed(net?.downloadMbPerSec)} · $labelUpload ${formatSpeed(net?.uploadMbPerSec)}",
                 style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (!compact) {
-            LineChart(points = points, color = MaterialTheme.colorScheme.primary, max = chartMax, modifier = Modifier.padding(top = 8.dp))
+            LineChart(points = points, color = MaterialTheme.colorScheme.primary, max = (points.maxOrNull() ?: 0f).coerceAtLeast(0.1f) * 1.2f, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }

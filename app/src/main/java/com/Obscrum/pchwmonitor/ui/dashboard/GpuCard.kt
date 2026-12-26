@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.Obscrum.pchwmonitor.R
+import com.Obscrum.pchwmonitor.domain.model.FanInfo
 import com.Obscrum.pchwmonitor.domain.model.GpuInfo
 import com.Obscrum.pchwmonitor.ui.components.FilledBar
 import com.Obscrum.pchwmonitor.ui.components.LineChart
@@ -41,6 +42,7 @@ fun GpuCard(
     chartPoints: Int = 60,
     menu: @Composable RowScope.() -> Unit = {},
     glassmorphism: Boolean = false,
+    fans: List<FanInfo>? = null,
 ) {
     MetricCard(title = gpu?.name ?: titleFallback, modifier = modifier, compact = compact, menu = menu, glassmorphism = glassmorphism) {
         val tempColor = TemperatureColor.forTemp(gpu?.tempC ?: 0f)
@@ -112,6 +114,7 @@ fun GpuCard(
                 }
             }
         }
+        FanRows(fans, "GPU", compact)
         if (!compact) {
             LineChart(
                 points = points,

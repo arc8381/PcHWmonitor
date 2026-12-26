@@ -479,6 +479,7 @@ private fun RowScope.CardFor(
     when (cardId) {
         CardId.CPU -> CpuCard(
             cpu = status.cpu,
+            fans = status.fans,
             labelTemp = labelCpuTemp,
             labelUsage = labelUsage,
             labelClock = labelClock,
@@ -492,6 +493,7 @@ private fun RowScope.CardFor(
         )
         CardId.GPU -> GpuCard(
             gpu = status.gpu,
+            fans = status.fans,
             labelTemp = labelGpuTemp,
             labelHotspot = labelHotspot,
             labelUsage = labelUsage,

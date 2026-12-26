@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.Obscrum.pchwmonitor.R
 import com.Obscrum.pchwmonitor.domain.model.CpuInfo
+import com.Obscrum.pchwmonitor.domain.model.FanInfo
 import com.Obscrum.pchwmonitor.ui.components.FilledBar
 import com.Obscrum.pchwmonitor.ui.components.LineChart
 import com.Obscrum.pchwmonitor.ui.components.MetricCard
@@ -40,8 +41,9 @@ fun CpuCard(
     chartPoints: Int = 60,
     menu: @Composable RowScope.() -> Unit = {},
     glassmorphism: Boolean = false,
+    fans: List<FanInfo>? = null,
 ) {
-    MetricCard(title = labelCores, modifier = modifier, compact = compact, menu = menu, glassmorphism = glassmorphism) {
+    MetricCard(title = cpu?.name ?: labelCores, modifier = modifier, compact = compact, menu = menu, glassmorphism = glassmorphism) {
         val tempColor = TemperatureColor.forTemp(cpu?.tempC ?: 0f)
         val spark = remember(chartPoints) { RingBuffer(chartPoints) }
         var points by remember { mutableStateOf(listOf<Float>()) }
@@ -109,6 +111,7 @@ fun CpuCard(
                 }
             }
         }
+        FanRows(fans, "CPU", compact)
         if (!compact) {
             LineChart(
                 points = points,
@@ -126,6 +129,13 @@ fun CpuCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun FanRows(fans: List<FanInfo>?, prefix: String, compact: Boolean) {
+    fans?.filter { it.label?.startsWith(prefix) == true }?.forEach { fan ->
+        StatRow(fan.label ?: "", "${fan.rpm?.toInt() ?: "--"} RPM", compact = compact)
     }
 }
 

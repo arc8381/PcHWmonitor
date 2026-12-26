@@ -150,23 +150,7 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
                                 )
                             }
                         } else {
-                            val insecure by viewModel.insecureConnection.collectAsState()
-                            if (insecure) {
-                                Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                                        Text(
-                                            text = stringResource(R.string.banner_unencrypted),
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
-                                    }
-                                }
-                            }
+                            
                             if (servers.size > 1) {
                                 ScrollableTabRow(
                                     selectedTabIndex = servers.indexOfFirst { it.id == activeServerId }.coerceAtLeast(0),

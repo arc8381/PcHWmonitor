@@ -60,13 +60,27 @@ fun DiskCard(
             )
             FilledBar(valuePct = disk?.usagePct ?: 0f, color = TemperatureColor.forUsage(disk?.usagePct ?: 0f))
             Text(
-                text = "$labelRead ${disk?.readMbPerSec?.toInt() ?: "--"} MB/s · $labelWrite ${disk?.writeMbPerSec?.toInt() ?: "--"} MB/s",
+                text = "$labelRead ${formatSpeed(disk?.readMbPerSec)} · $labelWrite ${formatSpeed(disk?.writeMbPerSec)}",
                 style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            disk?.drives?.forEach { drive ->
+                Column {
+                    Text(
+                        text = listOfNotNull(drive.letters, drive.name).joinToString("  "),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "$labelRead ${formatSpeed(drive.readMbPerSec)} · $labelWrite ${formatSpeed(drive.writeMbPerSec)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
         if (!compact) {
-            LineChart(points = points, color = MaterialTheme.colorScheme.primary, max = chartMax, modifier = Modifier.padding(top = 8.dp))
+            LineChart(points = points, color = MaterialTheme.colorScheme.primary, max = (points.maxOrNull() ?: 0f).coerceAtLeast(0.1f) * 1.2f, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }

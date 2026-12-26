@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -35,10 +36,11 @@ fun MetricCard(
     val containerColor = if (glassmorphism) {
         Color.White.copy(alpha = 0.15f)
     } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        MaterialTheme.colorScheme.surfaceContainer
     }
 
     Card(
+        shape = RoundedCornerShape(28.dp),
         modifier = modifier.graphicsLayer {
             if (glassmorphism) {
                 alpha = 0.95f
@@ -48,14 +50,14 @@ fun MetricCard(
             containerColor = containerColor,
         ),
     ) {
-        Column(modifier = Modifier.padding(if (compact) 10.dp else 16.dp)) {
+        Column(modifier = Modifier.padding(if (compact) 14.dp else 22.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = title,
-                    style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                    style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                     color = if (glassmorphism) Color.White else MaterialTheme.colorScheme.onSurface,
