@@ -56,13 +56,13 @@ fun PcHWMonitorTheme(
 
 /** One UI style neutrals: true black or soft grey behind flat cards, blue accent. */
 private fun ColorScheme.oneUi(dark: Boolean): ColorScheme {
-    val background = if (dark) Color(0xFF000000) else Color(0xFFF2F2F4)
-    val card = if (dark) Color(0xFF171719) else Color(0xFFFFFFFF)
+    val background = if (dark) Color(0xFF080C16) else Color(0xFFF2F2F4)
+    val card = if (dark) Color(0xFF121A2C) else Color(0xFFFFFFFF)
     return copy(
         primary = if (dark) Color(0xFF3E91FF) else Color(0xFF0381FE),
         background = background,
         surface = background,
         surfaceContainer = card,
-        secondaryContainer = if (dark) Color(0xFF2B2B2F) else Color(0xFFE4E4E8),
+        secondaryContainer = if (dark) Color(0xFF22304D) else Color(0xFFE4E4E8),
     )
 }

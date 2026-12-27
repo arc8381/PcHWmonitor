@@ -1,6 +1,11 @@
 package com.Obscrum.pchwmonitor.ui.dashboard
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -40,6 +47,7 @@ private val Cool = Color(0xFF2FBF71)
 private val Warm = Color(0xFFF2B720)
 private val Hot = Color(0xFFFF5449)
 private val Blue = Color(0xFF3E91FF)
+private val Violet = Color(0xFF9B7BFF)
 
 private const val SAMPLES = 120 // 60 s at one sample every 500 ms
 
@@ -109,7 +117,7 @@ fun OneUiDashboard(
             listOf(
                 "Usage" to n(cpu?.usagePct, "%"), "Clock" to ghz(cpu?.clockMhz),
                 "Power" to n(cpu?.powerW, " W"), "Fan" to n(fans("CPU").firstOrNull()?.rpm, " rpm"),
-            ), m,
+            ), m, cpu?.loads.orEmpty(),
         )
     }
     val gpuTile: @Composable (Modifier) -> Unit = { m ->
@@ -123,22 +131,26 @@ fun OneUiDashboard(
     }
     val memory: @Composable (Modifier) -> Unit = { m ->
         Block("Memory", m) {
-            Line("${n(ram?.usedGb, "")} of ${n(ram?.totalGb, " GB")}", n(ram?.usagePct, "%"))
+            Big(n(ram?.usagePct, "%"), Violet, 46)
+            Line("Used", "${n(ram?.usedGb, "")} of ${n(ram?.totalGb, " GB")}")
             Line("Speed", n(ram?.clockMhz, " MT/s"))
-            Graph(history.ram, Warm, 100f)
+            Graph(history.ram, Violet, 100f)
             Line("Graphics", "${gb(gpu?.vramUsedMb)} of ${gb(gpu?.vramTotalMb)} GB")
         }
     }
     val network: @Composable (Modifier) -> Unit = { m ->
         Block("Network", m) {
-            Line("Download", formatSpeed(net?.downloadMbPerSec))
-            Line("Upload", formatSpeed(net?.uploadMbPerSec))
+            Row(Modifier.fillMaxWidth()) {
+                Stat("Download", formatSpeed(net?.downloadMbPerSec), Blue, if (landscape) 16 else 32, Modifier.weight(1f))
+                Stat("Upload", formatSpeed(net?.uploadMbPerSec), Violet, if (landscape) 16 else 32, Modifier.weight(1f))
+            }
             Graph(history.net, Blue, (history.net.maxOrNull() ?: 0f).coerceAtLeast(0.1f) * 1.2f)
         }
     }
     val storage: @Composable (Modifier) -> Unit = { m ->
         Block("Storage", m) {
-            Line("Space used", n(disk?.usagePct, "%"))
+            Big(n(disk?.usagePct, "%"), Warm, 46)
+            Line("Space used", "all disks")
             disk?.drives.orEmpty().forEach { d ->
                 Text(
                     text = listOfNotNull(d.letters, d.name).joinToString("  "),
@@ -146,8 +158,10 @@ fun OneUiDashboard(
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 8.dp),
                 )
-                Line("Read", formatSpeed(d.readMbPerSec))
-                Line("Write", formatSpeed(d.writeMbPerSec))
+                Row(Modifier.fillMaxWidth()) {
+                    Stat("Read", formatSpeed(d.readMbPerSec), Blue, if (landscape) 16 else 26, Modifier.weight(1f))
+                    Stat("Write", formatSpeed(d.writeMbPerSec), Warm, if (landscape) 16 else 26, Modifier.weight(1f))
+                }
             }
         }
     }
@@ -160,7 +174,7 @@ fun OneUiDashboard(
     val dot = if (connected) Cool else Hot
     if (landscape) {
         Column(modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text("● $connectionLabel", fontSize = 13.sp, color = dot)
             }
@@ -184,7 +198,7 @@ fun OneUiDashboard(
             modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(Modifier.padding(start = 8.dp, top = 56.dp, bottom = 16.dp)) {
+            Column(Modifier.padding(start = 16.dp, top = 56.dp, bottom = 16.dp)) {
                 Text(title, fontSize = 40.sp, fontWeight = FontWeight.Bold)
                 Text("● $connectionLabel", fontSize = 15.sp, color = dot)
             }
@@ -213,7 +227,8 @@ fun OneUiDashboard(
 private fun Block(title: String, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier
-            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(26.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(22.dp))
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
             .padding(16.dp),
     ) {
         Text(
@@ -232,12 +247,34 @@ private fun TempTile(
     points: List<Float>,
     rows: List<Pair<String, String>>,
     modifier: Modifier,
+    loads: List<Float> = emptyList(),
 ) {
     Block(title, modifier) {
-        Text(n(temp, "°"), fontSize = 40.sp, fontWeight = FontWeight.Bold, color = tempColor(temp))
-        Graph(points, tempColor(temp), 100f)
+        Ring((temp ?: 0f) / 100f, tempColor(temp)) {
+            Big(n(temp, "°"), MaterialTheme.colorScheme.onSurface, 42)
+            Text("TEMP", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         rows.forEach { Line(it.first, it.second) }
+        Graph(points, tempColor(temp), 100f)
+        if (loads.isNotEmpty()) {
+            val track = MaterialTheme.colorScheme.secondaryContainer
+            Canvas(Modifier.fillMaxWidth().height(34.dp).padding(top = 8.dp)) {
+                val gap = 2.dp.toPx()
+                val width = (size.width - gap * (loads.size - 1)) / loads.size
+                loads.forEachIndexed { i, load ->
+                    val x = i * (width + gap)
+                    val h = size.height * (load / 100f).coerceIn(0.05f, 1f)
+                    drawRect(track, Offset(x, 0f), Size(width, size.height))
+                    drawRect(Cool, Offset(x, size.height - h), Size(width, h))
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun Big(value: String, color: Color, size: Int = 40) {
+    Text(value, fontSize = size.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
 }
 
 @Composable
@@ -265,5 +302,29 @@ private fun Graph(points: List<Float>, color: Color, max: Float) {
             if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
         }
         drawPath(line, color, style = Stroke(width = 2.dp.toPx()))
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String, color: Color, size: Int, modifier: Modifier) {
+    Column(modifier.padding(vertical = 4.dp)) {
+        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Big(value, color, size)
+    }
+}
+
+@Composable
+private fun Ring(fraction: Float, color: Color, content: @Composable ColumnScope.() -> Unit) {
+    val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)
+    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(124.dp)) {
+            val width = 10.dp.toPx()
+            val arc = Size(size.width - width, size.height - width)
+            val origin = Offset(width / 2, width / 2)
+            val stroke = Stroke(width, cap = StrokeCap.Round)
+            drawArc(track, 135f, 270f, false, origin, arc, style = stroke)
+            drawArc(color, 135f, 270f * fraction.coerceIn(0f, 1f), false, origin, arc, style = stroke)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, content = content)
     }
 }
