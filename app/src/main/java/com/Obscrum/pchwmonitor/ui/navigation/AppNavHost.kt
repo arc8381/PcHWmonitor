@@ -194,8 +194,11 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
                             }
                             OneUiDashboard(
                                 status = activeStatus,
-                                title = servers.firstOrNull { it.id == activeServerId }?.name?.ifBlank { null }
-                                    ?: activeStatus?.pc?.name ?: stringResource(R.string.default_server_name),
+                                title = servers.firstOrNull { it.id == activeServerId }?.name
+                                    // A name that is only an IP address is replaced by the PC's own name.
+                                    ?.takeUnless { it.isBlank() || it.matches(Regex("[0-9.]+(:[0-9]+)?")) }
+                                    ?: activeStatus?.pc?.name?.ifBlank { null }
+                                    ?: stringResource(R.string.default_server_name),
                                 connectionLabel = stringResource(
                                     when (activeConnection) {
                                         ConnectionState.CONNECTED -> R.string.connected

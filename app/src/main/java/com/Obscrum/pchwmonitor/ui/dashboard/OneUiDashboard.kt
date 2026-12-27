@@ -79,6 +79,10 @@ private fun List<Float>.push(v: Float?): List<Float> = if (v == null) this else 
 
 private fun n(v: Float?, unit: String): String = if (v == null) "--" else "${v.toInt()}$unit"
 
+private fun vram(usedMb: Float?, totalMb: Float?): String =
+    if (usedMb == null || totalMb == null) "--"
+    else String.format(java.util.Locale.US, "%.1f/%.0f GB", usedMb / 1024f, totalMb / 1024f)
+
 private fun ghz(mhz: Float?): String =
     if (mhz == null) "--" else String.format(java.util.Locale.US, "%.2f GHz", mhz / 1000f)
 
@@ -133,7 +137,6 @@ fun OneUiDashboard(
     val net = status?.net
     fun fans(prefix: String) = status?.fans.orEmpty().filter { it.label?.startsWith(prefix) == true }
     val caseFans = status?.fans.orEmpty().filter { it.label?.contains("Case") == true }
-    fun gb(mb: Float?) = if (mb == null) "--" else "${(mb / 1024f).toInt()}"
 
     val cpuTile: @Composable (Modifier) -> Unit = { m ->
         TempTile(
@@ -149,7 +152,7 @@ fun OneUiDashboard(
             gpu?.name?.let(::shortGpuName) ?: "GPU", gpu?.tempC, gpu?.usagePct, history.gpu,
             listOf(
                 "Clock" to ghz(gpu?.coreClockMhz),
-                "Power" to n(gpu?.powerW, " W"), "Fan" to n(fans("GPU").firstOrNull()?.rpm, " rpm"),
+                "Power" to n(gpu?.powerW, " W"), "VRAM" to vram(gpu?.vramUsedMb, gpu?.vramTotalMb), "Fan" to n(fans("GPU").firstOrNull()?.rpm, " rpm"),
             ), m, gpuColor,
         )
     }
@@ -159,7 +162,19 @@ fun OneUiDashboard(
             Line("Used", "${n(ram?.usedGb, "")} of ${n(ram?.totalGb, " GB")}")
             Line("Speed", n(ram?.clockMhz, " MT/s"))
             Graph(history.ram, memoryColor, 100f)
-            Line("Graphics", "${gb(gpu?.vramUsedMb)} of ${gb(gpu?.vramTotalMb)} GB")
+            val vramUsed = gpu?.vramUsedMb
+            val vramTotal = gpu?.vramTotalMb
+            val share = if (vramUsed != null && vramTotal != null && vramTotal > 0f) {
+                (vramUsed / vramTotal).coerceIn(0f, 1f)
+            } else {
+                null
+            }
+            Line("VRAM ${vram(vramUsed, vramTotal)}", if (share == null) "--" else "${(share * 100).toInt()}%")
+            if (share != null) {
+                Box(Modifier.fillMaxWidth().height(8.dp).background(Color.Gray.copy(alpha = 0.25f), RoundedCornerShape(4.dp))) {
+                    Box(Modifier.fillMaxWidth(share).height(8.dp).background(memoryColor, RoundedCornerShape(4.dp)))
+                }
+            }
         }
     }
     val network: @Composable (Modifier) -> Unit = { m ->
