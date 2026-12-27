@@ -4,7 +4,7 @@ import subprocess
 import time
 from types import SimpleNamespace
 
-from schema import DiskInfo, DriveInfo, NetInfo
+from schema import DiskInfo, DriveInfo, NetInfo, ProcInfo
 
 _MB = 1024.0 * 1024.0
 
@@ -79,6 +79,40 @@ class SystemAdapter:
             pass
         return self._psutil.net_io_counters()
 
+    def _procs(self, now: float) -> list | None:
+        """Top 5 by CPU, refreshed every 2 s because a process walk is not free."""
+        cached, at = getattr(self, "_proc_cache", (None, 0.0))
+        if now - at < 2.0:
+            return cached
+        rows = []
+        try:
+            cores = self._psutil.cpu_count() or 1
+            for p in self._psutil.process_iter(["pid", "name", "memory_info"]):
+                try:
+                    if p.info["pid"] == 0:
+                        continue
+                    mem = p.info["memory_info"]
+                    rows.append(ProcInfo(name=p.info["name"] or "?",
+                                         cpuPct=round(p.cpu_percent(None) / cores, 1),
+                                         memMb=round(mem.rss / _MB, 0) if mem else 0))
+                except Exception:
+                    continue
+        except Exception:
+            return None
+        top = sorted(rows, key=lambda r: (r.cpuPct, r.memMb), reverse=True)[:5]
+        self._proc_cache = (top, now)
+        return top
+
+    def _space(self, letters: str | None) -> dict:
+        try:
+            uses = [self._psutil.disk_usage(x + "\\") for x in (letters or "").split()]
+            if uses:
+                return {"usedGb": round(sum(u.used for u in uses) / _MB / 1024, 1),
+                        "totalGb": round(sum(u.total for u in uses) / _MB / 1024, 1)}
+        except Exception:
+            pass
+        return {}
+
     def _drives(self, now: float) -> list | None:
         try:
             counters = self._psutil.disk_io_counters(perdisk=True)
@@ -96,7 +130,7 @@ class SystemAdapter:
                 continue
             model, letters = names.get(key, (key, None))
             drives.append(DriveInfo(
-                name=model, letters=letters,
+                name=model, letters=letters, **self._space(letters),
                 readMbPerSec=round(max(counters[key].read_bytes - last[key].read_bytes, 0) / _MB / dt, 3),
                 writeMbPerSec=round(max(counters[key].write_bytes - last[key].write_bytes, 0) / _MB / dt, 3)))
         return drives or None
@@ -124,6 +158,7 @@ class SystemAdapter:
         disk = DiskInfo(
             usagePct=usage_pct,
             drives=drives,
+            procs=self._procs(now),
             readMbPerSec=round(max(io.read_bytes - last_io.read_bytes, 0) / _MB / dt, 3),
             writeMbPerSec=round(max(io.write_bytes - last_io.write_bytes, 0) / _MB / dt, 3),
         )

@@ -67,6 +67,8 @@ data class FanInfo(
 
 @Serializable
 data class DriveInfo(
+    val usedGb: Float? = null,
+    val totalGb: Float? = null,
     val name: String = "",
     val letters: String? = null,
     val readMbPerSec: Float? = null,
@@ -74,7 +76,15 @@ data class DriveInfo(
 )
 
 @Serializable
+data class ProcInfo(
+    val name: String = "",
+    val cpuPct: Float = 0f,
+    val memMb: Float = 0f,
+)
+
+@Serializable
 data class DiskInfo(
+    val procs: List<ProcInfo>? = null,
     @SerialName("usagePct") val usagePct: Float? = null,
     @SerialName("readMbPerSec") val readMbPerSec: Float? = null,
     @SerialName("writeMbPerSec") val writeMbPerSec: Float? = null,

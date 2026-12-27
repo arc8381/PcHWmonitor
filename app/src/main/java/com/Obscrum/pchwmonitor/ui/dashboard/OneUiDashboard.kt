@@ -71,6 +71,7 @@ private data class History(
     val cpu: List<Float> = emptyList(),
     val gpu: List<Float> = emptyList(),
     val ram: List<Float> = emptyList(),
+    val up: List<Float> = emptyList(),
     val net: List<Float> = emptyList(),
 )
 
@@ -100,6 +101,7 @@ fun OneUiDashboard(
                     gpu = history.gpu.push(s.gpu?.tempC),
                     ram = history.ram.push(s.ram?.usagePct),
                     net = history.net.push(s.net?.downloadMbPerSec),
+                    up = history.up.push(s.net?.uploadMbPerSec),
                 )
             }
             delay(500)
@@ -135,18 +137,18 @@ fun OneUiDashboard(
 
     val cpuTile: @Composable (Modifier) -> Unit = { m ->
         TempTile(
-            cpu?.name?.removePrefix("AMD ") ?: "CPU", cpu?.tempC, history.cpu,
+            cpu?.name?.removePrefix("AMD ") ?: "CPU", cpu?.tempC, cpu?.usagePct, history.cpu,
             listOf(
-                "Usage" to n(cpu?.usagePct, "%"), "Clock" to ghz(cpu?.clockMhz),
+                "Clock" to ghz(cpu?.clockMhz),
                 "Power" to n(cpu?.powerW, " W"), "Fan" to n(fans("CPU").firstOrNull()?.rpm, " rpm"),
             ), m, cpuColor, cpu?.loads.orEmpty(),
         )
     }
     val gpuTile: @Composable (Modifier) -> Unit = { m ->
         TempTile(
-            gpu?.name?.let(::shortGpuName) ?: "GPU", gpu?.tempC, history.gpu,
+            gpu?.name?.let(::shortGpuName) ?: "GPU", gpu?.tempC, gpu?.usagePct, history.gpu,
             listOf(
-                "Usage" to n(gpu?.usagePct, "%"), "Clock" to ghz(gpu?.coreClockMhz),
+                "Clock" to ghz(gpu?.coreClockMhz),
                 "Power" to n(gpu?.powerW, " W"), "Fan" to n(fans("GPU").firstOrNull()?.rpm, " rpm"),
             ), m, gpuColor,
         )
@@ -167,6 +169,7 @@ fun OneUiDashboard(
                 Stat("Upload", formatSpeed(net?.uploadMbPerSec), upColor, if (landscape) 16 else 32, Modifier.weight(1f))
             }
             Graph(history.net, downColor, (history.net.maxOrNull() ?: 0f).coerceAtLeast(0.1f) * 1.2f)
+            Graph(history.up, upColor, (history.up.maxOrNull() ?: 0f).coerceAtLeast(0.1f) * 1.2f)
         }
     }
     val storage: @Composable (Modifier) -> Unit = { m ->
@@ -180,10 +183,26 @@ fun OneUiDashboard(
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 8.dp),
                 )
+                val used = d.usedGb
+                val total = d.totalGb
+                if (used != null && total != null && total > 0f) {
+                    val share = (used / total).coerceIn(0f, 1f)
+                    Line("${used.toInt()} of ${total.toInt()} GB", "${(share * 100).toInt()}%")
+                    Box(Modifier.fillMaxWidth().height(8.dp).background(Color.Gray.copy(alpha = 0.25f), RoundedCornerShape(4.dp))) {
+                        Box(Modifier.fillMaxWidth(share).height(8.dp).background(if (share > 0.85f) Warm else memoryColor, RoundedCornerShape(4.dp)))
+                    }
+                }
                 Row(Modifier.fillMaxWidth()) {
                     Stat("Read", formatSpeed(d.readMbPerSec), downColor, if (landscape) 16 else 26, Modifier.weight(1f))
                     Stat("Write", formatSpeed(d.writeMbPerSec), upColor, if (landscape) 16 else 26, Modifier.weight(1f))
                 }
+            }
+        }
+    }
+    val processes: @Composable (Modifier) -> Unit = { m ->
+        Block("Top processes", m) {
+            disk?.procs.orEmpty().forEach { p ->
+                Line(p.name.removeSuffix(".exe"), "${p.cpuPct}%  ·  ${p.memMb.toInt()} MB")
             }
         }
     }
@@ -212,6 +231,7 @@ fun OneUiDashboard(
                 Column(column.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     storage(Modifier.fillMaxWidth())
                     cooling(Modifier.fillMaxWidth())
+                    processes(Modifier.fillMaxWidth())
                 }
             }
         }
@@ -232,6 +252,7 @@ fun OneUiDashboard(
             memory(Modifier.fillMaxWidth())
             storage(Modifier.fillMaxWidth())
             network(Modifier.fillMaxWidth())
+            processes(Modifier.fillMaxWidth())
             if (caseFans.isNotEmpty()) cooling(Modifier.fillMaxWidth())
             status?.fps?.let { f ->
                 Block(f.name ?: "Frame rate", Modifier.fillMaxWidth()) {
@@ -294,6 +315,7 @@ private fun Block(title: String, modifier: Modifier, content: @Composable Column
 private fun TempTile(
     title: String,
     temp: Float?,
+    usage: Float?,
     points: List<Float>,
     rows: List<Pair<String, String>>,
     modifier: Modifier,
@@ -301,10 +323,11 @@ private fun TempTile(
     loads: List<Float> = emptyList(),
 ) {
     Block(title, modifier) {
-        Ring((temp ?: 0f) / 100f, tempColor(temp, accent)) {
-            Big(n(temp, "°"), MaterialTheme.colorScheme.onSurface, 42)
-            Text("TEMP", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Ring((usage ?: 0f) / 100f, accent) {
+            Big(n(usage, "%"), MaterialTheme.colorScheme.onSurface, 34)
+            Text("USAGE", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Big(n(temp, "°C"), tempColor(temp, accent), 40)
         rows.forEach { Line(it.first, it.second) }
         Graph(points, tempColor(temp, accent), 100f)
         if (loads.isNotEmpty()) {
