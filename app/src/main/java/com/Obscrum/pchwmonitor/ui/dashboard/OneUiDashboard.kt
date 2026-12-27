@@ -1,5 +1,9 @@
 package com.Obscrum.pchwmonitor.ui.dashboard
 
+import android.content.Context
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.Alignment
@@ -51,8 +55,14 @@ private val Violet = Color(0xFF9B7BFF)
 
 private const val SAMPLES = 120 // 60 s at one sample every 500 ms
 
-private fun tempColor(t: Float?): Color = when {
-    t == null || t < 60f -> Cool
+private val Swatches = listOf(Cool, Color(0xFF06B6D4), Blue, Violet, Color(0xFFEC4899), Color(0xFFF97316))
+
+/** Section name to default swatch index. */
+private val Sections = listOf("CPU" to 0, "GPU" to 0, "Memory" to 3, "Download / read" to 2, "Upload / write" to 5)
+
+/** The chosen color applies below 60 °C; warnings keep amber and red. */
+private fun tempColor(t: Float?, accent: Color): Color = when {
+    t == null || t < 60f -> accent
     t < 80f -> Warm
     else -> Hot
 }
@@ -102,6 +112,18 @@ fun OneUiDashboard(
         onDispose { view.keepScreenOn = false }
     }
 
+    val prefs = LocalContext.current.getSharedPreferences("dashboard_colors", Context.MODE_PRIVATE)
+    var picks by remember {
+        mutableStateOf(Sections.associate { (name, def) -> name to prefs.getInt(name, def).coerceIn(0, Swatches.lastIndex) })
+    }
+    var showColors by remember { mutableStateOf(false) }
+    fun accent(name: String): Color = Swatches[picks[name] ?: 0]
+    val cpuColor = accent("CPU")
+    val gpuColor = accent("GPU")
+    val memoryColor = accent("Memory")
+    val downColor = accent("Download / read")
+    val upColor = accent("Upload / write")
+
     val cpu = status?.cpu
     val gpu = status?.gpu
     val ram = status?.ram
@@ -117,7 +139,7 @@ fun OneUiDashboard(
             listOf(
                 "Usage" to n(cpu?.usagePct, "%"), "Clock" to ghz(cpu?.clockMhz),
                 "Power" to n(cpu?.powerW, " W"), "Fan" to n(fans("CPU").firstOrNull()?.rpm, " rpm"),
-            ), m, cpu?.loads.orEmpty(),
+            ), m, cpuColor, cpu?.loads.orEmpty(),
         )
     }
     val gpuTile: @Composable (Modifier) -> Unit = { m ->
@@ -126,25 +148,25 @@ fun OneUiDashboard(
             listOf(
                 "Usage" to n(gpu?.usagePct, "%"), "Clock" to ghz(gpu?.coreClockMhz),
                 "Power" to n(gpu?.powerW, " W"), "Fan" to n(fans("GPU").firstOrNull()?.rpm, " rpm"),
-            ), m,
+            ), m, gpuColor,
         )
     }
     val memory: @Composable (Modifier) -> Unit = { m ->
         Block("Memory", m) {
-            Big(n(ram?.usagePct, "%"), Violet, 46)
+            Big(n(ram?.usagePct, "%"), memoryColor, 46)
             Line("Used", "${n(ram?.usedGb, "")} of ${n(ram?.totalGb, " GB")}")
             Line("Speed", n(ram?.clockMhz, " MT/s"))
-            Graph(history.ram, Violet, 100f)
+            Graph(history.ram, memoryColor, 100f)
             Line("Graphics", "${gb(gpu?.vramUsedMb)} of ${gb(gpu?.vramTotalMb)} GB")
         }
     }
     val network: @Composable (Modifier) -> Unit = { m ->
         Block("Network", m) {
             Row(Modifier.fillMaxWidth()) {
-                Stat("Download", formatSpeed(net?.downloadMbPerSec), Blue, if (landscape) 16 else 32, Modifier.weight(1f))
-                Stat("Upload", formatSpeed(net?.uploadMbPerSec), Violet, if (landscape) 16 else 32, Modifier.weight(1f))
+                Stat("Download", formatSpeed(net?.downloadMbPerSec), downColor, if (landscape) 16 else 32, Modifier.weight(1f))
+                Stat("Upload", formatSpeed(net?.uploadMbPerSec), upColor, if (landscape) 16 else 32, Modifier.weight(1f))
             }
-            Graph(history.net, Blue, (history.net.maxOrNull() ?: 0f).coerceAtLeast(0.1f) * 1.2f)
+            Graph(history.net, downColor, (history.net.maxOrNull() ?: 0f).coerceAtLeast(0.1f) * 1.2f)
         }
     }
     val storage: @Composable (Modifier) -> Unit = { m ->
@@ -159,8 +181,8 @@ fun OneUiDashboard(
                     modifier = Modifier.padding(top = 8.dp),
                 )
                 Row(Modifier.fillMaxWidth()) {
-                    Stat("Read", formatSpeed(d.readMbPerSec), Blue, if (landscape) 16 else 26, Modifier.weight(1f))
-                    Stat("Write", formatSpeed(d.writeMbPerSec), Warm, if (landscape) 16 else 26, Modifier.weight(1f))
+                    Stat("Read", formatSpeed(d.readMbPerSec), downColor, if (landscape) 16 else 26, Modifier.weight(1f))
+                    Stat("Write", formatSpeed(d.writeMbPerSec), upColor, if (landscape) 16 else 26, Modifier.weight(1f))
                 }
             }
         }
@@ -218,6 +240,34 @@ fun OneUiDashboard(
                     Line("1% low", n(f.onePercentLow, ""))
                 }
             }
+            Block("Colors", Modifier.fillMaxWidth()) {
+                Text(
+                    if (showColors) "Hide" else "Change colors",
+                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth().clickable { showColors = !showColors }.padding(vertical = 10.dp),
+                )
+                if (showColors) {
+                    Sections.forEach { (name, _) ->
+                        Text(name, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            Swatches.forEachIndexed { i, color ->
+                                val ring = if (picks[name] == i) MaterialTheme.colorScheme.onSurface else Color.Transparent
+                                Box(
+                                    Modifier.size(36.dp)
+                                        .border(3.dp, ring, CircleShape)
+                                        .padding(6.dp)
+                                        .background(color, CircleShape)
+                                        .clickable {
+                                            picks = picks + (name to i)
+                                            prefs.edit().putInt(name, i).apply()
+                                        },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             Column(Modifier.height(8.dp)) {}
         }
     }
@@ -247,15 +297,16 @@ private fun TempTile(
     points: List<Float>,
     rows: List<Pair<String, String>>,
     modifier: Modifier,
+    accent: Color,
     loads: List<Float> = emptyList(),
 ) {
     Block(title, modifier) {
-        Ring((temp ?: 0f) / 100f, tempColor(temp)) {
+        Ring((temp ?: 0f) / 100f, tempColor(temp, accent)) {
             Big(n(temp, "°"), MaterialTheme.colorScheme.onSurface, 42)
             Text("TEMP", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         rows.forEach { Line(it.first, it.second) }
-        Graph(points, tempColor(temp), 100f)
+        Graph(points, tempColor(temp, accent), 100f)
         if (loads.isNotEmpty()) {
             val track = MaterialTheme.colorScheme.secondaryContainer
             Canvas(Modifier.fillMaxWidth().height(34.dp).padding(top = 8.dp)) {
@@ -265,7 +316,7 @@ private fun TempTile(
                     val x = i * (width + gap)
                     val h = size.height * (load / 100f).coerceIn(0.05f, 1f)
                     drawRect(track, Offset(x, 0f), Size(width, size.height))
-                    drawRect(Cool, Offset(x, size.height - h), Size(width, h))
+                    drawRect(accent, Offset(x, size.height - h), Size(width, h))
                 }
             }
         }
