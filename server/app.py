@@ -20,7 +20,7 @@ from adapters.linux_source import LinuxSource
 from adapters.simulator import Simulator
 from adapters.system import SystemAdapter
 from discovery import start_broadcast, stop_broadcast
-from pairing import approve
+from pairing import approve, is_outside_lan
 from hub import Hub
 from schema import StatusMessage, WelcomeMessage
 
@@ -187,6 +187,7 @@ def build_app(
             return False
         # Compare UTF-8 bytes (surrogatepass) so non-ASCII / Turkish tokens work;
         # str compare_digest raises TypeError on non-ASCII.
+        ws.state.secret = supplied
         return hmac.compare_digest(
             supplied.encode("utf-8", "surrogatepass"),
             str(app.state.token).encode("utf-8", "surrogatepass"),
@@ -197,6 +198,9 @@ def build_app(
         if ws.headers.get("origin"):
             # Browser-based clients always send an Origin header; the Android
             # app and CLI tools do not. Reject browser origins to block CSWSH.
+            await ws.close(code=1008)
+            return
+        if ws.client and is_outside_lan(ws.client.host):
             await ws.close(code=1008)
             return
         # Reserve the attempt before authenticating so the cap trips before
@@ -213,7 +217,8 @@ def build_app(
             return
         await ws.accept()
         if app.state.token is not None and not await _authenticated(ws) and not (
-            not ws.headers.get("cf-connecting-ip") and await approve(ws.client.host if ws.client else "")
+            not ws.headers.get("cf-connecting-ip")
+            and await approve(ws.client.host if ws.client else "", getattr(ws.state, "secret", ""))
         ):
             logger.warning("client rejected: missing or invalid auth token")
             await ws.close(code=1008)

@@ -35,6 +35,7 @@ class DiscoveryService(
             val name: String? = null,
             val port: Int? = null,
             val version: String? = null,
+            val tls: Boolean = false,
         )
 
         internal fun parseDiscoveryPacket(
@@ -54,6 +55,7 @@ class DiscoveryService(
                 ip = senderIp ?: "",
                 port = packet.port ?: port,
                 version = packet.version ?: "unknown",
+                tls = packet.tls,
             )
         }
 
@@ -70,6 +72,7 @@ class DiscoveryService(
         val ip: String,
         val port: Int,
         val version: String,
+        val tls: Boolean = false,
     )
 
     private val _servers = MutableStateFlow<List<DiscoveredServer>>(emptyList())

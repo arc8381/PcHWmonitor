@@ -212,12 +212,18 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
                             LaunchedEffect(found) {
                                 val first = found.firstOrNull()
                                 if (first != null && !online) {
-                                    val known = servers.firstOrNull { it.ip == first.ip && it.port == first.port }
+                                    val same = servers.filter { it.ip == first.ip && it.port == first.port }
+                                    val known = same.firstOrNull { it.useTls == first.tls }
+                                    // Drop an old unencrypted entry for this PC.
+                                    if (known == null && first.tls) same.forEach { viewModel.removeServer(it.id) }
                                     val config = known ?: ServerConfig(
                                         id = java.util.UUID.randomUUID().toString(),
                                         name = first.name,
                                         ip = first.ip,
                                         port = first.port,
+                                        useTls = first.tls,
+                                        // This phone's own secret; the PC asks once before trusting it.
+                                        token = java.util.UUID.randomUUID().toString(),
                                     )
                                     if (known == null) viewModel.addServer(config)
                                     viewModel.setActiveServer(config.id)

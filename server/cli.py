@@ -167,6 +167,9 @@ def main() -> None:
     # SSL setup
     ssl_cert = args.ssl_cert
     ssl_key = args.ssl_key
+    # Encrypted by default; --simulate stays plain for tests and demos.
+    if ssl_cert is None and not args.simulate:
+        ssl_cert = "auto"
     if ssl_cert == "auto":
         from certs import load_or_create_cert
         import platform
@@ -178,7 +181,11 @@ def main() -> None:
         except Exception:
             local_ip = "127.0.0.1"
         # Persist a self-signed cert (pin is stable across restarts)
-        ssl_cert, ssl_key, _ = load_or_create_cert(default_config_dir(), hostname, local_ip)
+        ssl_cert, ssl_key, pin = load_or_create_cert(default_config_dir(), hostname, local_ip)
+        import pairing
+        pairing.PIN = pin
+        import discovery
+        discovery.TLS = True
 
     app = build_app(simulate=args.simulate, lhm_url=args.lhm_url, interval_ms=args.interval, source=args.source, fps_process=args.fps_process, token=token)
     if args.simulate:

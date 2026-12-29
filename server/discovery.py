@@ -15,6 +15,7 @@ logger = logging.getLogger("pchw.discovery")
 BROADCAST_PORT = 8766
 BROADCAST_INTERVAL = 2.0
 MAGIC = "PCHW"
+TLS = False  # set by cli when the server speaks wss
 BROADCAST_ADDRESS = "255.255.255.255"
 
 
@@ -136,6 +137,7 @@ def start_broadcast(server_port: int, server_name: str | None = None) -> threadi
                 "ip": local_ip,
                 "port": server_port,
                 "version": "1.5",
+                "tls": TLS,
             }).encode("utf-8")
             targets = interface_broadcast_addresses()
             # Subnet-directed broadcast (e.g. 192.168.1.255) survives routers
