@@ -10,7 +10,10 @@ import com.Obscrum.pchwmonitor.data.AppSettings
 import com.Obscrum.pchwmonitor.data.ServerConfig
 import com.Obscrum.pchwmonitor.data.SettingsStore
 import com.Obscrum.pchwmonitor.data.ThemeMode
+import com.Obscrum.pchwmonitor.data.isExpectedStoreFailure
 import com.Obscrum.pchwmonitor.ui.dashboard.DashboardLayout
+import kotlinx.serialization.SerializationException
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -222,7 +225,7 @@ class SettingsStoreTest {
         handle.store.addServer(a)
         handle.store.addServer(b)
 
-        val result = handle.store.updateServerConnection("a", "A2", "10.0.0.9", 7777, "newtok", null)
+        val result = handle.store.updateServerConnection("a", "A2", "10.0.0.9", 7777, "newtok", null, false)
         assertTrue(result.isSuccess)
 
         var s = handle.store.settings.first()
@@ -243,20 +246,83 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun updateServerConnection_hostnameSetsUseTls_andClearLeavesIt() = runTest {
+    fun updateServerToken_replacesOnlyTargetRow() = runTest {
+        val handle = store(tmpDir())
+        val a = ServerConfig(id = "a", name = "A", ip = "10.0.0.1", port = 9000, token = "old")
+        val b = ServerConfig(id = "b", name = "B", ip = "10.0.0.2", port = 9001, token = "tok-b")
+        handle.store.addServer(a)
+        handle.store.addServer(b)
+
+        handle.store.updateServerToken("a", "newtok")
+
+        val s = handle.store.settings.first()
+        assertEquals("newtok", s.servers.first { it.id == "a" }.token)
+        assertEquals("10.0.0.1", s.servers.first { it.id == "a" }.ip)
+        assertEquals("tok-b", s.servers.first { it.id == "b" }.token)
+        handle.close()
+    }
+
+    @Test
+    fun persistQrReconnect_persistsQrTokenAndActivatesServer_leavesOtherRowsUntouched() = runTest {
+        val handle = store(tmpDir())
+        val a = ServerConfig(id = "a", name = "A", ip = "10.0.0.1", port = 9000, token = "old-token")
+        val b = ServerConfig(id = "b", name = "B", ip = "10.0.0.2", port = 9001, token = "tok-b")
+        handle.store.addServer(a)
+        handle.store.addServer(b)
+
+        persistQrReconnect(handle.store, "a", "qr-token")
+
+        val s = handle.store.settings.first()
+        val rowA = s.servers.first { it.id == "a" }
+        assertEquals("qr-token", rowA.token)
+        assertEquals("10.0.0.1", rowA.ip)
+        assertEquals(9000, rowA.port)
+        assertEquals("A", rowA.name)
+        val rowB = s.servers.first { it.id == "b" }
+        assertEquals("tok-b", rowB.token)
+        assertEquals("B", rowB.name)
+        assertEquals("10.0.0.2", rowB.ip)
+        assertEquals(9001, rowB.port)
+        assertEquals("a", s.activeServerId)
+        handle.close()
+    }
+
+    @Test
+    fun updateServerConnection_dropsPlaintextConsentWhenTargetChanges() = runTest {
+        val handle = store(tmpDir())
+        handle.store.addServer(ServerConfig(id = "a", name = "A", ip = "10.0.0.1", port = 9000, token = "tok"))
+        handle.store.grantPlaintextConsent("a")
+
+        handle.store.updateServerConnection("a", "Renamed", "10.0.0.1", 9000, "tok", null, false)
+        assertTrue(handle.store.settings.first().servers.single().plaintextConsent)
+
+        handle.store.updateServerConnection("a", "Renamed", "10.0.0.2", 9000, "tok", null, false)
+        assertTrue(!handle.store.settings.first().servers.single().plaintextConsent)
+        handle.close()
+    }
+
+    @Test
+    fun updateServerConnection_writesPassedUseTls_andResetsWhenCleared() = runTest {
         val handle = store(tmpDir())
         handle.store.addServer(ServerConfig(id = "a", name = "A", ip = "10.0.0.1", port = 9000, useTls = false))
+
+        // Hostname + TLS requested → both stored.
         assertTrue(
-            handle.store.updateServerConnection("a", "A", "10.0.0.1", 9000, null, "x.trycloudflare.com").isSuccess
+            handle.store.updateServerConnection(
+                "a", "A", "10.0.0.1", 9000, null, "x.trycloudflare.com", true,
+            ).isSuccess,
         )
         var s = handle.store.settings.first()
         assertEquals("x.trycloudflare.com", s.servers.single().hostname)
         assertTrue(s.servers.single().useTls)
 
-        assertTrue(handle.store.updateServerConnection("a", "A", "10.0.0.1", 9000, null, "").isSuccess)
+        // Clearing the hostname with TLS off resets useTls: no wss:// to a plaintext server.
+        assertTrue(
+            handle.store.updateServerConnection("a", "A", "10.0.0.1", 9000, null, null, false).isSuccess,
+        )
         s = handle.store.settings.first()
         assertNull(s.servers.single().hostname)
-        assertTrue(s.servers.single().useTls)
+        assertFalse(s.servers.single().useTls)
         handle.close()
     }
 
@@ -281,6 +347,27 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun corrupt_serversJson_addServer_abortsAndLeavesRawUnchanged() = runTest {
+        val handle = store(tmpDir())
+        val key = stringPreferencesKey("servers_json")
+        handle.dataStore.edit { it[key] = "{not-json" }
+        val result = handle.store.addServer(ServerConfig(id = "a", name = "A", ip = "10.0.0.1", port = 9000))
+        assertTrue(result.isFailure)
+        assertEquals("{not-json", handle.dataStore.data.first()[key])
+        handle.close()
+    }
+
+    @Test
+    fun corrupt_serversJson_removeServer_abortsAndLeavesRawUnchanged() = runTest {
+        val handle = store(tmpDir())
+        val key = stringPreferencesKey("servers_json")
+        handle.dataStore.edit { it[key] = "{not-json" }
+        handle.store.removeServer("any-id")
+        assertEquals("{not-json", handle.dataStore.data.first()[key])
+        handle.close()
+    }
+
+    @Test
     fun removeServer_lastServer_clearsActive() = runTest {
         val handle = store(tmpDir())
         handle.store.addServer(ServerConfig(id = "a", name = "A", ip = "10.0.0.1", port = 9000))
@@ -288,7 +375,30 @@ class SettingsStoreTest {
         val s = handle.store.settings.first()
         assertTrue(s.servers.isEmpty())
         assertNull(s.activeServerId)
-        assertEquals("10.0.0.1", s.serverIp)
+        // legacy mirror cleared with the last server → falls back to defaults
+        assertEquals("192.168.1.100", s.serverIp)
+        assertEquals(8765, s.serverPort)
+        assertNull(s.authToken)
+        handle.close()
+    }
+
+    @Test
+    fun removeServer_lastServer_clearsLegacyMirrorKeys() = runTest {
+        val handle = store(tmpDir())
+        // seed stale legacy keys as if an old version left them behind
+        handle.dataStore.edit {
+            it[stringPreferencesKey("server_ip")] = "10.0.0.1"
+            it[intPreferencesKey("server_port")] = 9000
+            it[stringPreferencesKey("auth_token")] = "legacytok"
+            it[stringPreferencesKey("hostname")] = "legacy.host"
+        }
+        handle.store.addServer(ServerConfig(id = "a", name = "A", ip = "10.0.0.1", port = 9000, token = "tok"))
+        handle.store.removeServer("a")
+        val prefs = handle.dataStore.data.first()
+        assertNull(prefs[stringPreferencesKey("auth_token")])
+        assertNull(prefs[stringPreferencesKey("server_ip")])
+        assertNull(prefs[intPreferencesKey("server_port")])
+        assertNull(prefs[stringPreferencesKey("hostname")])
         handle.close()
     }
 
@@ -337,12 +447,39 @@ class SettingsStoreTest {
         handle.close()
     }
 
+
     @Test
-    fun plaintextConsent_defaultsFalse_andPersists() = runTest {
+    fun grantPlaintextConsent_writesOnlyTargetRow() = runTest {
         val handle = store(tmpDir())
-        assertFalse(handle.store.settings.first().plaintextConsent)
-        handle.store.setPlaintextConsent(true)
-        assertTrue(handle.store.settings.first().plaintextConsent)
+        handle.store.addServer(ServerConfig(id = "a", name = "A", ip = "10.0.0.1", port = 9000, token = "tok"))
+        handle.store.addServer(ServerConfig(id = "b", name = "B", ip = "10.0.0.2", port = 9001, token = "tok"))
+        handle.store.grantPlaintextConsent("a")
+        val s = handle.store.settings.first()
+        assertTrue(s.servers.first { it.id == "a" }.plaintextConsent)
+        assertFalse(s.servers.first { it.id == "b" }.plaintextConsent)
+        handle.close()
+    }
+
+    @Test
+    fun grantPlaintextConsent_forA_doesNotSatisfyB() = runTest {
+        val handle = store(tmpDir())
+        handle.store.addServer(ServerConfig(id = "a", name = "A", ip = "10.0.0.1", port = 9000, token = "tok"))
+        handle.store.addServer(ServerConfig(id = "b", name = "B", ip = "10.0.0.2", port = 9001, token = "tok"))
+        handle.store.grantPlaintextConsent("a")
+        val s = handle.store.settings.first()
+        assertTrue(s.servers.first { it.id == "a" }.plaintextConsent)
+        assertFalse(s.servers.first { it.id == "b" }.plaintextConsent)
+        handle.close()
+    }
+
+    @Test
+    fun removeServer_removesConsentWithIt() = runTest {
+        val handle = store(tmpDir())
+        handle.store.addServer(ServerConfig(id = "a", name = "A", ip = "10.0.0.1", port = 9000, token = "tok"))
+        handle.store.grantPlaintextConsent("a")
+        handle.store.removeServer("a")
+        val s = handle.store.settings.first()
+        assertTrue(s.servers.isEmpty()) // whole row removed → its consent drops with it
         handle.close()
     }
 
@@ -353,6 +490,15 @@ class SettingsStoreTest {
         val raw = handle.dataStore.data.first()[stringPreferencesKey("servers_json")]
         assertNull(raw)                                  // untouched — no migration write
         assertTrue(handle.store.settings.first().servers.isEmpty())
+        handle.close()
+    }
+
+    @Test
+    fun isExpectedStoreFailure_serializationExceptionExpected_ioAndRuntimeUnexpected() = runTest {
+        val handle = store(tmpDir())
+        assertTrue(isExpectedStoreFailure(SerializationException("corrupt servers_json")))
+        assertFalse(isExpectedStoreFailure(IOException("disk error")))
+        assertFalse(isExpectedStoreFailure(RuntimeException("boom")))
         handle.close()
     }
 }

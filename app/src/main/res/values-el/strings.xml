@@ -106,6 +106,7 @@
 <string name="notification_waiting_data">Αναμονή για δεδομένα…</string>
 <string name="notification_connecting">Σύνδεση…</string>
 <string name="notification_disconnected">Αποσυνδέθηκε</string>
+<string name="fgs_timeout_paused">Background monitoring paused after 6 hours. Reopen the app to resume.</string>
     <string name="qr_scan">Συμπλήρωση μέσω QR</string>
     <string name="custom_background">Προσαρμοσμένο φόντο</string>
     <string name="custom_background_enable">Ενεργοποίηση προσαρμοσμένου φόντου</string>
@@ -165,6 +166,7 @@
     <string name="err_empty_ip">Η διεύθυνση διακομιστή είναι υποχρεωτική</string>
     <string name="err_invalid_port">Η θύρα πρέπει να είναι αριθμός μεταξύ 1 και 65535</string>
     <string name="err_duplicate_name">Υπάρχει ήδη διακομιστής με αυτό το όνομα</string>
+    <string name="server_save_failed">Couldn\'t save — the stored server list couldn\'t be read. No changes were made.</string>
     <string name="default_server_name">PC</string>
     <string name="notif_cpu_usage">CPU: %1$.0f%%</string>
     <string name="notif_cpu_temp">CPU: %1$.0f°C</string>
@@ -195,4 +197,6 @@
     <string name="setup_info_got_it">ΟΚ</string>
     <string name="setup_info_copied">Ο σύνδεσμος αντιγράφηκε</string>
     <string name="setup_help_description">Βοήθεια ρύθμισης</string>
+    <string name="use_tls_toggle">Use TLS (wss://)</string>
+    <string name="err_invalid_hostname">Hostname could not be parsed</string>
 </resources>

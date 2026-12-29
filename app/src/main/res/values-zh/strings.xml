@@ -106,6 +106,7 @@
     <string name="notification_waiting_data">等待数据…</string>
     <string name="notification_connecting">连接中…</string>
     <string name="notification_disconnected">已断开</string>
+    <string name="fgs_timeout_paused">Background monitoring paused after 6 hours. Reopen the app to resume.</string>
     <string name="qr_scan">扫码填充</string>
     <string name="custom_background">自定义背景</string>
     <string name="custom_background_enable">启用自定义背景</string>
@@ -165,6 +166,7 @@
     <string name="err_empty_ip">请输入服务器地址</string>
     <string name="err_invalid_port">端口必须是 1 到 65535 之间的数字</string>
     <string name="err_duplicate_name">已存在同名服务器</string>
+    <string name="server_save_failed">Couldn\'t save — the stored server list couldn\'t be read. No changes were made.</string>
     <string name="default_server_name">电脑</string>
     <string name="notif_cpu_usage">CPU: %1$.0f%%</string>
     <string name="notif_cpu_temp">CPU: %1$.0f°C</string>
@@ -195,4 +197,6 @@
     <string name="setup_info_got_it">知道了</string>
     <string name="setup_info_copied">链接已复制</string>
     <string name="setup_help_description">设置帮助</string>
+    <string name="use_tls_toggle">Use TLS (wss://)</string>
+    <string name="err_invalid_hostname">Hostname could not be parsed</string>
 </resources>

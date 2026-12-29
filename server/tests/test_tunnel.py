@@ -5,11 +5,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import tunnel  # noqa: E402
+
 from tunnel import (  # noqa: E402
     TunnelConfig,
+    TunnelInfo,
     TunnelManager,
     TunnelState,
+    _find_cloudflared,
     load_tunnel_config,
+    named_tunnel_command,
     parse_tunnel_id,
     route_dns,
     save_tunnel_config,
@@ -132,6 +137,29 @@ def test_start_refused_while_process_alive(tmp_path):
     mgr.stop()
 
 
+def test_quick_tunnel_uses_https_origin_and_no_tls_verify_when_tls(tmp_path):
+    def start_with(tls: bool):
+        d = tmp_path / ("tls" if tls else "notls")
+        d.mkdir()
+        shim = logged_shim(d, "time.sleep(60)\n")
+        mgr = TunnelManager(
+            cloudflared_finder=lambda: shim,
+            config_dir=d / "cfg",
+        )
+        assert mgr.start_quick(8765, tls=tls) is True
+        calls = wait_for_calls(d, "--url", timeout=5)
+        mgr.stop()
+        return calls
+
+    calls_tls = start_with(True)
+    assert "--url https://localhost:8765" in calls_tls
+    assert "--no-tls-verify" in calls_tls
+
+    calls_plain = start_with(False)
+    assert "--url http://localhost:8765" in calls_plain
+    assert "--no-tls-verify" not in calls_plain
+
+
 def test_process_early_exit_marks_error(tmp_path):
     shim = write_shim(tmp_path, "import sys\nsys.exit(3)\n")
     error_event = threading.Event()
@@ -236,6 +264,25 @@ def test_parse_tunnel_id_variants():
     assert parse_tunnel_id("some output\nsome error text") is None
 
 
+TUNNEL_LIST_WITH_PROSE = (
+    'print("ID                                   NAME     CREATED")\n'
+    'print("------------------------------------ -------- ----------")\n'
+    'print("can you get more details? try cloudflared help")\n'
+    'print("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee pc       2026-01-01")\n'
+)
+
+
+def test_list_tunnels_filters_non_uuid_lines(tmp_path):
+    # cloudflared prints help/prose lines between the header and the real
+    # entries; only "<uuid> <name>" lines may become TunnelInfo.
+    shim = write_shim(tmp_path, TUNNEL_LIST_WITH_PROSE)
+    mgr = TunnelManager(cloudflared_finder=lambda: shim, config_dir=tmp_path / "cfg")
+    tunnels = mgr.list_tunnels()
+    assert tunnels == [
+        TunnelInfo(id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", name="pc")
+    ]
+
+
 def test_write_ingress_config_exact_content(tmp_path):
     cfg_dir = tmp_path / "cfg"
     path = write_ingress_config(cfg_dir, "tid", "pc.example.com", 8765)
@@ -251,7 +298,35 @@ def test_write_ingress_config_exact_content(tmp_path):
     assert path.read_text(encoding="utf-8") == expected
 
 
-def test_route_dns_tolerates_already_exists(tmp_path):
+def test_ingress_config_marks_no_tls_verify_when_tls(tmp_path):
+    cfg_dir = tmp_path / "cfg"
+
+    path = write_ingress_config(cfg_dir, "tid", "pc.example.com", 8765, tls=True)
+    text = path.read_text(encoding="utf-8")
+    assert text == (
+        "tunnel: tid\n"
+        "ingress:\n"
+        "  - hostname: pc.example.com\n"
+        "    service: https://localhost:8765\n"
+        "    originRequest:\n"
+        "      noTLSVerify: true\n"
+        "  - service: http_status:404\n"
+    )
+
+    # Non-TLS stays byte-identical: http origin, no originRequest block.
+    path2 = write_ingress_config(cfg_dir, "tid", "pc.example.com", 8765, tls=False)
+    text2 = path2.read_text(encoding="utf-8")
+    assert text2 == (
+        "tunnel: tid\n"
+        "ingress:\n"
+        "  - hostname: pc.example.com\n"
+        "    service: http://localhost:8765\n"
+        "  - service: http_status:404\n"
+    )
+    assert "originRequest" not in text2
+
+
+def test_route_dns_fails_on_already_exists(tmp_path):
     exists_dir = tmp_path / "already"
     exists_dir.mkdir()
     shim_exists = write_shim(
@@ -260,7 +335,7 @@ def test_route_dns_tolerates_already_exists(tmp_path):
         "print('ERR: pc.example.com already exists', file=sys.stderr)\n"
         "sys.exit(1)\n",
     )
-    assert route_dns(shim_exists, "pc", "pc.example.com") is True
+    assert route_dns(shim_exists, "pc", "pc.example.com") is False
 
     denied_dir = tmp_path / "denied"
     denied_dir.mkdir()
@@ -311,8 +386,8 @@ def test_start_named_existing_tunnel_no_create_and_ingress_written(tmp_path):
         "  - service: http_status:404\n"
     )
 
-    calls = wait_for_calls(tmp_path, "tunnel run --config")
-    assert "tunnel run --config" in calls
+    calls = wait_for_calls(tmp_path, "tunnel --config")
+    assert calls.rstrip().endswith("config.yml run pc")
     assert "tunnel create" not in calls
 
     mgr.stop()
@@ -781,9 +856,10 @@ def test_create_already_exists_relists_and_recovers(tmp_path):
     assert mgr.state is TunnelState.RUNNING
     cfg = load_tunnel_config(cfg_dir)
     assert cfg.tunnel_id == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-    calls = wait_for_calls(tmp_path, "tunnel run --config")
+    calls = wait_for_calls(tmp_path, "tunnel --config")
     assert calls.count("tunnel list") == 2
     assert calls.count("tunnel create") == 1
+    assert "tunnel run --config" not in calls
 
     mgr.stop()
 
@@ -857,3 +933,179 @@ def test_ctor_and_added_listeners_both_fire(tmp_path):
     mgr.stop()
     assert TunnelState.OFF in ctor_states
     assert TunnelState.OFF in added_states
+
+
+def test_read_output_ignores_non_trycloudflare_urls(tmp_path):
+    # BULGU-14: only https://<sub>.trycloudflare.com may become the tunnel URL.
+    # Other https:// output (e.g. cloudflared help text) must never latch, and
+    # a trycloudflare.com substring elsewhere in a host must not match either.
+    def make_shim(lines: list[str]) -> Path:
+        body = "".join(f"print({line!r}, flush=True)\n" for line in lines)
+        body += "import sys\nsys.exit(0)\n"
+        return write_shim(tmp_path, body)
+
+    error_event = threading.Event()
+
+    def on_state(state: TunnelState) -> None:
+        if state is TunnelState.ERROR:
+            error_event.set()
+
+    # Help text first, real quick URL second: only the quick URL is set.
+    shim = make_shim(
+        [
+            "https://developers.cloudflare.com",
+            "https://quick-test.trycloudflare.com",
+        ]
+    )
+    url_event = threading.Event()
+    urls: list[str] = []
+
+    def on_url(url: str) -> None:
+        urls.append(url)
+        url_event.set()
+
+    mgr = TunnelManager(
+        cloudflared_finder=lambda: shim,
+        config_dir=tmp_path / "cfg",
+        on_state=on_state,
+        on_url=on_url,
+    )
+
+    assert mgr.start_quick(8765) is True
+    assert url_event.wait(timeout=5)
+    assert urls == ["https://quick-test.trycloudflare.com"]
+    assert mgr.url == "https://quick-test.trycloudflare.com"
+    assert "developers.cloudflare.com" not in urls
+    mgr.stop()
+
+    # Help text alone, then exit 0: nothing may latch.
+    shim = make_shim(["https://developers.cloudflare.com"])
+    urls.clear()
+    error_event.clear()
+    mgr = TunnelManager(
+        cloudflared_finder=lambda: shim,
+        config_dir=tmp_path / "cfg-2",
+        on_state=on_state,
+        on_url=urls.append,
+    )
+
+    assert mgr.start_quick(8765) is True
+    assert error_event.wait(timeout=5)
+    assert mgr.state is TunnelState.ERROR
+    assert mgr.url is None
+    assert urls == []
+    assert mgr.last_error is not None
+    assert "exited (0)" in mgr.last_error
+
+
+def test_process_exit_with_zero_sets_error_state_and_allows_restart(tmp_path):
+    # BULGU-20: a shim exiting 0 without a URL transitions to ERROR
+    # (crash-exit recovery) and a new quick start is allowed from ERROR.
+    shim = write_shim(tmp_path, "import sys\nsys.exit(0)\n")
+    error_event = threading.Event()
+
+    def on_state(state: TunnelState) -> None:
+        if state is TunnelState.ERROR:
+            error_event.set()
+
+    mgr = TunnelManager(
+        cloudflared_finder=lambda: shim,
+        config_dir=tmp_path / "cfg",
+        on_state=on_state,
+    )
+
+    assert mgr.start_quick(8765) is True
+    assert error_event.wait(timeout=5)
+    assert mgr.state is TunnelState.ERROR
+    assert mgr.is_running is False
+    assert mgr.last_error is not None
+    assert "exited (0)" in mgr.last_error
+
+    assert mgr.start_quick(8765) is True
+    mgr.stop()
+    assert mgr.state is TunnelState.OFF
+
+
+def _make_exe(directory: Path, name: str, body: str = "import sys\nsys.exit(0)\n") -> Path:
+    p = directory / name
+    p.write_text("#!/usr/bin/env python3\n" + body, encoding="utf-8")
+    p.chmod(0o755)
+    return p
+
+
+def _make_nonexec(directory: Path, name: str) -> Path:
+    p = directory / name
+    p.write_text("not a binary\n", encoding="utf-8")
+    p.chmod(0o644)
+    return p
+
+
+def _point_finder_at(monkeypatch, base_dir: Path) -> None:
+    """Make the non-frozen finder treat base_dir as the server package dir."""
+    monkeypatch.setattr(tunnel, "__file__", str(base_dir / "tunnel.py"))
+
+
+def _empty_path(monkeypatch, tmp_path: Path) -> None:
+    empty = tmp_path / "empty-path"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+
+
+def test_finder_bundled_linux_amd64_is_found(tmp_path, monkeypatch):
+    (tmp_path / "vendor").mkdir()
+    exe = _make_exe(tmp_path, "cloudflared-linux-amd64")
+    _point_finder_at(monkeypatch, tmp_path)
+    _empty_path(monkeypatch, tmp_path)
+    assert _find_cloudflared() == exe
+
+
+def test_finder_path_only_binary_found_via_which(tmp_path, monkeypatch):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    exe = _make_exe(bindir, "cloudflared")
+    _point_finder_at(monkeypatch, tmp_path)
+    monkeypatch.setenv("PATH", str(bindir))
+    assert _find_cloudflared() == exe
+
+
+def test_finder_returns_none_when_absent(tmp_path, monkeypatch):
+    _point_finder_at(monkeypatch, tmp_path)
+    _empty_path(monkeypatch, tmp_path)
+    assert _find_cloudflared() is None
+
+
+def test_finder_prefers_cloudflared_over_linux_amd64_same_dir(tmp_path, monkeypatch):
+    (tmp_path / "vendor").mkdir()
+    linux_amd64 = _make_exe(tmp_path, "cloudflared-linux-amd64")
+    generic = _make_exe(tmp_path, "cloudflared")
+    _point_finder_at(monkeypatch, tmp_path)
+    _empty_path(monkeypatch, tmp_path)
+    assert _find_cloudflared() == generic
+
+
+def test_finder_directory_order_takes_precedence(tmp_path, monkeypatch):
+    (tmp_path / "vendor").mkdir()
+    early = _make_exe(tmp_path, "cloudflared-linux-amd64")
+    late = _make_exe(tmp_path / "vendor", "cloudflared")
+    _point_finder_at(monkeypatch, tmp_path)
+    _empty_path(monkeypatch, tmp_path)
+    assert _find_cloudflared() == early
+
+
+def test_finder_rejects_nonexecutable_file(tmp_path, monkeypatch):
+    (tmp_path / "vendor").mkdir()
+    _make_nonexec(tmp_path, "cloudflared-linux-amd64")
+    exe = _make_exe(tmp_path / "vendor", "cloudflared")
+    _point_finder_at(monkeypatch, tmp_path)
+    _empty_path(monkeypatch, tmp_path)
+    assert _find_cloudflared() == exe
+
+
+def test_finder_bundled_takes_precedence_over_path(tmp_path, monkeypatch):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    path_exe = _make_exe(bindir, "cloudflared")
+    bundled = _make_exe(tmp_path, "cloudflared-linux-amd64")
+    _point_finder_at(monkeypatch, tmp_path)
+    monkeypatch.setenv("PATH", str(bindir))
+    assert _find_cloudflared() == bundled

@@ -1,5 +1,8 @@
 package com.Obscrum.pchwmonitor.ui.navigation
 
+import kotlinx.coroutines.delay
+import com.Obscrum.pchwmonitor.data.ServerConfig
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.background
@@ -67,6 +70,7 @@ import com.Obscrum.pchwmonitor.ui.theme.PaletteDefinitions
 import com.Obscrum.pchwmonitor.ui.history.HistoryMetric
 import com.Obscrum.pchwmonitor.ui.history.HistoryScreen
 import com.Obscrum.pchwmonitor.ui.settings.SettingsScreen
+import com.Obscrum.pchwmonitor.ui.RequestRuntimePermissions
 import com.Obscrum.pchwmonitor.ui.resolveError
 
 private data class NavItem(
@@ -93,6 +97,9 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
     LaunchedEffect(landscape) {
         if (landscape) navHidden = true
     }
+
+    val settings by viewModel.settings.collectAsState()
+    RequestRuntimePermissions(notificationsNeeded = settings.backgroundConnectAll)
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -192,6 +199,30 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
                                     }
                                 }
                             }
+                            // No QR: look for the PC whenever we are not connected.
+                            val online by rememberUpdatedState(activeConnection == ConnectionState.CONNECTED)
+                            val found by viewModel.discovery.servers.collectAsState()
+                            LaunchedEffect(Unit) {
+                                while (true) {
+                                    delay(3000)
+                                    if (!online) viewModel.discovery.startScan()
+                                    delay(9000)
+                                }
+                            }
+                            LaunchedEffect(found) {
+                                val first = found.firstOrNull()
+                                if (first != null && !online) {
+                                    val known = servers.firstOrNull { it.ip == first.ip && it.port == first.port }
+                                    val config = known ?: ServerConfig(
+                                        id = java.util.UUID.randomUUID().toString(),
+                                        name = first.name,
+                                        ip = first.ip,
+                                        port = first.port,
+                                    )
+                                    if (known == null) viewModel.addServer(config)
+                                    viewModel.setActiveServer(config.id)
+                                }
+                            }
                             OneUiDashboard(
                                 status = activeStatus,
                                 title = servers.firstOrNull { it.id == activeServerId }?.name
@@ -207,7 +238,7 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
                                     },
                                 ),
                                 connected = activeConnection == ConnectionState.CONNECTED,
-                                landscape = landscape,
+                                landscape = false,
                             )
                         }
                     }

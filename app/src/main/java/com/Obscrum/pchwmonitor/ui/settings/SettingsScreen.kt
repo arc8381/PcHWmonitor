@@ -400,41 +400,9 @@ fun SettingsScreen(
         }
         Spacer(modifier = Modifier.height(32.dp))
 
-        Text(
-            text = labelSupport,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
         Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = labelSupportDescription,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Spacer(modifier = Modifier.height(16.dp))
-        Button(
-            onClick = {
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, PATREON_URL.toUri()))
-                } catch (_: android.content.ActivityNotFoundException) {
-                    // No browser available
-                }
-            },
-        ) {
-            Text(labelSupportPatreon)
-        }
         Spacer(modifier = Modifier.height(8.dp))
-        Button(
-            onClick = {
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, BUY_ME_A_COFFEE_URL.toUri()))
-                } catch (_: android.content.ActivityNotFoundException) {
-                    // No browser available
-                }
-            },
-        ) {
-            Text(labelSupportBuyMeACoffee)
-        }
         Spacer(modifier = Modifier.height(32.dp))
         Text(
             text = "PC HW Monitor v${BuildConfig.VERSION_NAME}",

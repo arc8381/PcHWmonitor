@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import sys
 import threading
 import time
 from pathlib import Path
@@ -10,6 +11,68 @@ from app import _run_forever
 from tunnel import TunnelManager, TunnelState
 
 logger = logging.getLogger("pchw.tray")
+
+
+def connection_payload(port: int, token: str, tunnel_url: str | None = None) -> str:
+    """Build the QR payload shared by the tray and terminal startup banner."""
+    if tunnel_url:
+        from urllib.parse import urlparse
+
+        host = urlparse(tunnel_url).hostname
+        if host:
+            return f"pchw://connect?hostname={host}&token={token}"
+
+    from discovery import best_lan_ip
+
+    return f"pchw://connect?ip={best_lan_ip()}&port={port}&token={token}"
+
+
+def _tray_backends_available() -> bool:
+    """True if pystray (+ its Linux AppIndicator/Gtk backend via gi) and
+    tkinter can be imported. Never raises."""
+    try:
+        import pystray  # noqa: F401
+    except Exception:
+        return False
+    if sys.platform.startswith("linux"):
+        # pystray's Linux backend needs Gtk / AppIndicator via gi; without it
+        # Icon.run() would blow up on a headless box.
+        try:
+            import gi  # noqa: F401
+        except Exception:
+            return False
+    try:
+        import tkinter  # noqa: F401  # QR / tunnel-picker dialogs
+    except Exception:
+        return False
+    return True
+
+
+def try_run_tray() -> bool:
+    """Probe whether a GUI tray can run on this machine.
+
+    cli.py uses this to decide tray vs. headless on headless boxes where
+    pystray/AppIndicator/tkinter may be missing. Never raises; returns False
+    when any part of the stack is unavailable.
+    """
+    try:
+        return _tray_backends_available()
+    except Exception:
+        return False
+
+
+def _font(family: str, size: int):
+    """Named font with graceful fallback to the toolkit default; never raises.
+
+    Windows font names (Segoe UI, Consolas) are absent on Linux, so fall back
+    instead of crashing the tray dialog.
+    """
+    try:
+        from tkinter import font as _tkfont
+        _tkfont.Font(family=family, size=size)
+        return (family, size)
+    except Exception:
+        return None
 
 
 def _tray_image():
@@ -23,21 +86,26 @@ def _tray_image():
     return img
 
 
-def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel: TunnelManager) -> None:
+def _cloudflared_placement(extra: str = "") -> str:
+    """Where to drop cloudflared next to the frozen binary, per platform.
+
+    Windows ships `PcHwMonitor.exe`; on Linux the binary is `PcHwMonitor`
+    with no extension. `extra` is appended after the name before the period.
+    """
+    name = "PcHwMonitor.exe" if sys.platform == "win32" else "PcHwMonitor"
+    return f"Place it next to {name}{extra}."
+
+
+def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel: TunnelManager, tls: bool = False) -> None:
     import pystray
 
     active_token = token or "(restart required)"
+    # Set by _show_exit (explicit user exit); the watch thread uses it to
+    # distinguish "user closed the app" from "the server died on its own".
+    exiting = threading.Event()
 
     def _connection_payload() -> str:
-        from discovery import best_lan_ip
-        tunnel_url = tunnel.url
-        if tunnel_url:
-            # Extract hostname from https://xxx.trycloudflare.com
-            from urllib.parse import urlparse
-            host = urlparse(tunnel_url).hostname
-            if host:
-                return f"pchw://connect?hostname={host}&token={active_token}"
-        return f"pchw://connect?ip={best_lan_ip()}&port={port}&token={active_token}"
+        return connection_payload(port, active_token, tunnel.url)
 
     def _copy_payload(icon, item):
         payload = _connection_payload()
@@ -55,7 +123,7 @@ def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel:
                 )
             icon.notify("Connection info copied to clipboard.", "PC HW Monitor")
         except Exception:
-            icon.notify(f"Copy failed. Payload:\n{payload}", "PC HW Monitor")
+            icon.notify("Copy failed. Use 'Show QR' instead.", "PC HW Monitor")
 
     def _show_qr(icon, item):
         threading.Thread(target=_open_qr_window, args=(_connection_payload(),), daemon=True).start()
@@ -83,15 +151,13 @@ def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel:
             root.eval("tk::PlaceWindow . center")
             root.mainloop()
         except Exception as e:
-            logger.error("QR window failed: %s — payload: %s", e, payload)
+            logger.exception("QR window failed")
 
     def _show_info(icon, item):
         info_text = (
-            f"Port: {port}\n"
-            f"Token: {active_token}\n\n"
-            f"Enter this token in the Android app's\n"
-            f"Access Key field, then tap Connect.\n"
-            f"(Or use the app's 'Fill via QR' button.)"
+            f"Port: {port}\n\n"
+            f"Use 'Show QR' or 'Copy connection info'\n"
+            f"to get the access key for the Android app.\n\n"
         )
         if tunnel.is_running and tunnel.url:
             info_text += f"\n\nTunnel: {tunnel.url}"
@@ -103,27 +169,37 @@ def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel:
             icon.notify("Tunnel already running.", "PC HW Monitor")
             return
         if not tunnel.has_cloudflared():
-            icon.notify("cloudflared.exe not found.\nPlace it next to PcHwMonitor.exe.", "PC HW Monitor")
+            icon.notify("cloudflared not found (looked next to the executable and in server/vendor).\n" + _cloudflared_placement(), "PC HW Monitor")
             return
-        tunnel.start_quick(port)
+        tunnel.start_quick(port, tls=tls)
 
     def _start_named_tunnel(icon, item):
         if tunnel.is_running:
             icon.notify("Tunnel already running.", "PC HW Monitor")
             return
         if not tunnel.has_cloudflared():
-            icon.notify("cloudflared.exe not found.\nPlace it next to PcHwMonitor.exe or in vendor/.", "PC HW Monitor")
+            icon.notify("cloudflared not found (looked next to the executable and in server/vendor).\n" + _cloudflared_placement(" or in vendor/"), "PC HW Monitor")
             return
         # Check if authenticated
         if not _is_cloudflared_authenticated():
             icon.notify("Not authenticated with Cloudflare.\nPlease run 'Cloudflare Login' first.", "PC HW Monitor")
             return
-        # Check if there are existing tunnels to offer as choices
-        existing = tunnel.list_tunnels()
+        # Fetch the tunnel list and show the picker off the tray thread so the
+        # blocking cloudflared call doesn't freeze the tray UI (BULGU-39).
+        threading.Thread(target=_choose_named_tunnel, daemon=True).start()
+
+    def _choose_named_tunnel():
+        """Run tunnel.list_tunnels() + picker on a daemon thread (not the tray thread)."""
+        try:
+            existing = tunnel.list_tunnels()
+        except Exception:
+            logger.exception("failed to list cloudflare tunnels")
+            icon.notify("Tunnel list failed. See logs for details.", "PC HW Monitor")
+            return
         if existing:
-            threading.Thread(target=_pick_tunnel, args=(existing,), daemon=True).start()
+            _pick_tunnel(existing)
         else:
-            threading.Thread(target=_ask_new_tunnel_name, daemon=True).start()
+            _ask_new_tunnel_name()
 
     def _is_cloudflared_authenticated():
         """Check if cloudflared has a cert.pem (means user has logged in)."""
@@ -160,8 +236,8 @@ def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel:
         dialog.title("Cloudflare Tunnel")
         dialog.geometry("350x200")
         dialog.resizable(False, False)
-        tk.Label(dialog, text="Select a tunnel to run:", font=("Segoe UI", 10)).pack(padx=10, pady=(10, 5))
-        listbox = tk.Listbox(dialog, font=("Consolas", 10))
+        tk.Label(dialog, text="Select a tunnel to run:", font=_font("Segoe UI", 10)).pack(padx=10, pady=(10, 5))
+        listbox = tk.Listbox(dialog, font=_font("Consolas", 10))
         for c in choices:
             listbox.insert(tk.END, c)
         listbox.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
@@ -180,9 +256,10 @@ def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel:
         listbox.bind("<Double-Button-1>", on_ok)
         listbox.focus_set()
         dialog.protocol("WM_DELETE_WINDOW", on_cancel)
-        dialog.eval("tk::PlaceWindow . center")
+        dialog.update_idletasks()
+        root.tk.call("tk::PlaceWindow", dialog, "center")
+        root.wait_window(dialog)
         root.destroy()
-        dialog.mainloop()
         if selected[0] is None:
             return
         if selected[0] == "+ Create new tunnel":
@@ -193,7 +270,7 @@ def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel:
             hostname = _resolve_hostname(name)
             if hostname is None:
                 return
-            threading.Thread(target=tunnel.start_named, args=(name, hostname, port), daemon=True).start()
+            threading.Thread(target=tunnel.start_named, args=(name, hostname, port), kwargs={"tls": tls}, daemon=True).start()
 
     def _ask_new_tunnel_name():
         """Ask for a new tunnel name + hostname, then start it."""
@@ -209,11 +286,11 @@ def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel:
         hostname = _resolve_hostname(tunnel_name)
         if hostname is None:
             return
-        threading.Thread(target=tunnel.start_named, args=(tunnel_name, hostname, port), daemon=True).start()
+        threading.Thread(target=tunnel.start_named, args=(tunnel_name, hostname, port), kwargs={"tls": tls}, daemon=True).start()
 
     def _cloudflare_login(icon, item):
         if not tunnel.has_cloudflared():
-            icon.notify("cloudflared.exe not found.", "PC HW Monitor")
+            icon.notify("cloudflared not found (looked next to the executable and in server/vendor).", "PC HW Monitor")
             return
         icon.notify("Opening Cloudflare login page...\nAuthenticate in your browser.", "PC HW Monitor")
         def _run_login():
@@ -258,6 +335,7 @@ def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel:
         icon.notify(f"Tunnel URL:\n{tunnel.url}", "PC HW Monitor")
 
     def _show_exit(icon, item):
+        exiting.set()
         tunnel.stop()
         stop_event.set()
         icon.stop()
@@ -281,7 +359,6 @@ def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel:
         )
 
     menu = pystray.Menu(
-        pystray.MenuItem("Show QR", _show_qr, default=True),
         pystray.MenuItem("Copy connection info", _copy_payload),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Info", _show_info),
@@ -314,13 +391,45 @@ def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel:
         if s is TunnelState.ERROR
         else None
     )
-    threading.Thread(target=tunnel.apply_auto_start, args=(port,), daemon=True).start()
+    threading.Thread(target=tunnel.apply_auto_start, args=(port, tls), daemon=True).start()
+
+    def _watch_server() -> None:
+        stop_event.wait()
+        if not exiting.is_set():
+            # The server thread died without an explicit exit (e.g. port in
+            # use, SIGTERM). Surface it instead of showing a stale QR/icon.
+            logger.error("server stopped unexpectedly; is port %d in use?", port)
+            try:
+                icon.notify(
+                    f"Server stopped. Port {port} may be in use by another program.",
+                    "PC HW Monitor",
+                )
+            except Exception:
+                logger.exception("tray shutdown notification failed")
+
+    threading.Thread(target=_watch_server, daemon=True).start()
     icon.run()
 
 
-def _serve_in_thread(app: FastAPI, port: int, stop_event: threading.Event, ssl_cert: str | None = None, ssl_key: str | None = None) -> None:
+def _serve_in_thread(
+    app: FastAPI,
+    port: int,
+    stop_event: threading.Event,
+    ssl_cert: str | None = None,
+    ssl_key: str | None = None,
+    control_factory=None,
+) -> None:
     try:
-        asyncio.run(_run_forever(app, port, stop_event, ssl_cert=ssl_cert, ssl_key=ssl_key))
+        asyncio.run(
+            _run_forever(
+                app,
+                port,
+                stop_event,
+                ssl_cert=ssl_cert,
+                ssl_key=ssl_key,
+                control_factory=control_factory,
+            )
+        )
     except asyncio.CancelledError:
         pass
     finally:
@@ -333,12 +442,26 @@ def _run_with_tray(
     ssl_cert: str | None = None,
     ssl_key: str | None = None,
     tunnel_manager: TunnelManager | None = None,
+    stop_event: threading.Event | None = None,
+    control_factory=None,
 ) -> None:
-    stop_event = threading.Event()
-    thread = threading.Thread(target=_serve_in_thread, args=(app, port, stop_event, ssl_cert, ssl_key), daemon=True)
+    if stop_event is None:
+        stop_event = threading.Event()
+    thread = threading.Thread(
+        target=_serve_in_thread,
+        args=(app, port, stop_event, ssl_cert, ssl_key, control_factory),
+        daemon=True,
+    )
     thread.start()
     tunnel = tunnel_manager if tunnel_manager is not None else TunnelManager()
-    _run_tray(stop_event, token=app.state.token, port=port, tunnel=tunnel)
+    try:
+        _run_tray(stop_event, token=app.state.token, port=port, tunnel=tunnel, tls=bool(ssl_cert))
+    except Exception:
+        # Free the port so the headless fallback in cli.py can bind it again.
+        stop_event.set()
+        thread.join(timeout=5)
+        stop_event.clear()
+        raise
     tunnel.stop()
     thread.join(timeout=5)
     if app.state.fps_adapter is not None:

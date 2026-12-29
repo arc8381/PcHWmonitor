@@ -32,7 +32,7 @@ def _windows_ram_clock() -> float | None:
         return min(values) if values else None
     except Exception:
         return None
-from adapters.lhm import _clock_max, _find, _find_first, _loads
+from adapters.lhm import CPU_POWER_NAMES, CPU_TEMP_NAMES, _clock_max, _find, _find_first, _loads
 
 
 def _safe(val):
@@ -97,7 +97,7 @@ class LhmLibAdapter:
         computer.IsCpuEnabled = True
         computer.IsGpuEnabled = True
         computer.IsMemoryEnabled = True
-        computer.IsMotherboardEnabled = True
+        computer.IsMotherboardEnabled = True  # BULGU-23: enable motherboard group so cpu and case fans are read
         computer.Open()
         self._computer = computer
 
@@ -142,9 +142,9 @@ class LhmLibAdapter:
         return CpuInfo(
             name=node.Name,
             usagePct=_safe(_find(sensors, ("Load",), "cpu total")),
-            tempC=_safe(_find_first(sensors, ("Temperature",), "cpu package", "core max", "tctl")),
+            tempC=_safe(_find_first(sensors, ("Temperature",), *CPU_TEMP_NAMES)),
             clockMhz=_safe(_find_first(sensors, ("Clock",), "core max") or _clock_max(sensors)),
-            powerW=_safe(_find_first(sensors, ("Power",), "cpu package", "cpu total power", "package")),
+            powerW=_safe(_find_first(sensors, ("Power",), *CPU_POWER_NAMES)),
             loads=_loads(sensors),
         )
 

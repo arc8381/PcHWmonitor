@@ -106,6 +106,7 @@
 <string name="notification_waiting_data">Veri bekleniyor…</string>
 <string name="notification_connecting">Bağlanıyor…</string>
 <string name="notification_disconnected">Bağlantı kesildi</string>
+<string name="fgs_timeout_paused">Arka plan izleme 6 saat sonra duraklatıldı. Devam etmek için uygulamayı yeniden açın.</string>
     <string name="qr_scan">QR ile doldur</string>
     <string name="custom_background">Özel arka plan</string>
     <string name="custom_background_enable">Özel arka planı etkinleştir</string>
@@ -165,6 +166,7 @@
     <string name="err_empty_ip">Sunucu adresi gerekli</string>
     <string name="err_invalid_port">Port 1 ile 65535 arasında bir sayı olmalıdır</string>
     <string name="err_duplicate_name">Bu adda bir sunucu zaten var</string>
+    <string name="server_save_failed">Kaydedilemedi — kayıtlı sunucu listesi okunamadı. Hiçbir değişiklik yapılmadı.</string>
     <string name="default_server_name">PC</string>
     <string name="notif_cpu_usage">CPU: %1$.0f%%</string>
     <string name="notif_cpu_temp">CPU: %1$.0f°C</string>
@@ -195,4 +197,6 @@
     <string name="setup_info_got_it">Anladım</string>
     <string name="setup_info_copied">Bağlantı kopyalandı</string>
     <string name="setup_help_description">Kurulum yardımı</string>
+    <string name="use_tls_toggle">Use TLS (wss://)</string>
+    <string name="err_invalid_hostname">Hostname could not be parsed</string>
 </resources>

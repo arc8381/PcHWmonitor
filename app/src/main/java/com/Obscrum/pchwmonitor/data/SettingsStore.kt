@@ -1,5 +1,6 @@
 package com.Obscrum.pchwmonitor.data
 
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
@@ -10,8 +11,27 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.Obscrum.pchwmonitor.ui.dashboard.DashboardLayout
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+private const val TAG = "SettingsStore"
+
+/** True only for the kotlinx-serialization decode failure that
+ *  `decodeServersForUpdate.getOrThrow()` rethrows — expected, surfaced as a
+ *  plain `Result.failure` with no diagnostic noise. Everything else
+ *  (IOException, DataStore corruption of another kind) is unexpected. */
+internal fun isExpectedStoreFailure(t: Throwable): Boolean = t is SerializationException
+
+/** Runs a settings write, classifying the caught failure: expected decode aborts
+ *  become a silent `Result.failure`; anything unexpected is logged first so a
+ *  real storage error is never swallowed without a diagnostic trail. */
+private suspend fun <T> runStoreWrite(block: suspend () -> T): Result<T> =
+    runCatching { block() }.onFailure { exception ->
+        if (!isExpectedStoreFailure(exception)) {
+            Log.e(TAG, "Unexpected settings storage failure", exception)
+        }
+    }
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -33,7 +53,6 @@ data class AppSettings(
     val customBackgroundUri: String? = null,
     val backgroundConnectAll: Boolean = false,
     val setupInfoShown: Boolean = false,
-    val plaintextConsent: Boolean = false,
 )
 
 class SettingsStore(private val dataStore: DataStore<Preferences>) {
@@ -53,7 +72,6 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
     private val keyActiveServerId = stringPreferencesKey("active_server_id")
     private val keyBackgroundConnectAll = stringPreferencesKey("background_connect_all")
     private val keySetupInfoShown = booleanPreferencesKey("setup_info_shown")
-    private val keyPlaintextConsent = booleanPreferencesKey("plaintext_consent")
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -99,13 +117,20 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
             customBackgroundUri = prefs[keyCustomBackgroundUri]?.takeIf { it.isNotBlank() },
             backgroundConnectAll = prefs[keyBackgroundConnectAll] == "true",
             setupInfoShown = prefs[keySetupInfoShown] ?: false,
-            plaintextConsent = prefs[keyPlaintextConsent] ?: false,
         )
     }
 
     private fun decodeServers(prefs: Preferences): List<ServerConfig> =
         prefs[keyServersJson]?.let { raw ->
             runCatching { json.decodeFromString<List<ServerConfig>>(raw) }.getOrElse { emptyList() }
+        } ?: emptyList()
+
+    /** Strict decode for write paths: throws when `servers_json` is present but unreadable, so no
+     *  edit is ever based on an empty list (which would wipe the stored servers). Returns
+     *  `emptyList()` only when the key is absent — there is nothing corrupt to decode. */
+    private fun decodeServersForUpdate(prefs: Preferences): List<ServerConfig> =
+        prefs[keyServersJson]?.let { raw ->
+            runCatching { json.decodeFromString<List<ServerConfig>>(raw) }.getOrThrow()
         } ?: emptyList()
 
     private fun resolveActive(prefs: Preferences, servers: List<ServerConfig>): ServerConfig? {
@@ -115,7 +140,15 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
     }
 
     private fun MutablePreferences.mirrorLegacy(active: ServerConfig?) {
-        if (active == null) return
+        if (active == null) {
+            // Last server deleted: clear the mirrored legacy keys so the auth token
+            // and server address don't linger in DataStore (and thus in backups).
+            remove(keyIp)
+            remove(keyPort)
+            remove(keyAuthToken)
+            remove(keyHostname)
+            return
+        }
         this[keyIp] = active.ip
         this[keyPort] = active.port
         val token = active.token
@@ -188,10 +221,6 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[keySetupInfoShown] = shown }
     }
 
-    suspend fun setPlaintextConsent(value: Boolean) {
-        dataStore.edit { it[keyPlaintextConsent] = value }
-    }
-
     suspend fun savePreferences(theme: ThemeMode, language: String?, chartWindowSeconds: Int, themePaletteId: String) {
         dataStore.edit { prefs ->
             prefs[keyTheme] = theme.name
@@ -209,9 +238,9 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
         }
     }
 
-    suspend fun addServer(server: ServerConfig): Result<Unit> = runCatching {
+    suspend fun addServer(server: ServerConfig): Result<Unit> = runStoreWrite {
         dataStore.edit { prefs ->
-            val current = decodeServers(prefs)
+            val current = decodeServersForUpdate(prefs)
             val issues = ServerValidator.validate(
                 ip = server.ip,
                 port = server.port,
@@ -230,24 +259,51 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
     }.map { }
 
     suspend fun removeServer(id: String) {
-        dataStore.edit { prefs ->
-            val current = decodeServers(prefs)
-            val updated = current.filter { it.id != id }
-            prefs[keyServersJson] = json.encodeToString(updated)
-            if (prefs[keyActiveServerId] == id) {
-                val newActive = updated.firstOrNull()?.id
-                if (newActive != null) prefs[keyActiveServerId] = newActive
-                else prefs.remove(keyActiveServerId)
+        // Strict decode: an unreadable servers_json aborts the edit instead of wiping the list.
+        runStoreWrite {
+            dataStore.edit { prefs ->
+                val current = decodeServersForUpdate(prefs)
+                val updated = current.filter { it.id != id }
+                prefs[keyServersJson] = json.encodeToString(updated)
+                if (prefs[keyActiveServerId] == id) {
+                    val newActive = updated.firstOrNull()?.id
+                    if (newActive != null) prefs[keyActiveServerId] = newActive
+                    else prefs.remove(keyActiveServerId)
+                }
+                prefs.mirrorLegacy(resolveActive(prefs, updated))
             }
-            prefs.mirrorLegacy(resolveActive(prefs, updated))
         }
     }
 
     suspend fun updateServerCertHash(id: String, certHash: String) {
-        dataStore.edit { prefs ->
-            val current = decodeServers(prefs)
-            val updated = current.map { if (it.id == id) it.copy(trustedCertHash = certHash, useTls = true) else it }
-            prefs[keyServersJson] = json.encodeToString(updated)
+        runStoreWrite {
+            dataStore.edit { prefs ->
+                val current = decodeServersForUpdate(prefs)
+                val updated = current.map { if (it.id == id) it.copy(trustedCertHash = certHash, useTls = true) else it }
+                prefs[keyServersJson] = json.encodeToString(updated)
+            }
+        }
+    }
+
+    suspend fun updateServerToken(id: String, token: String) {
+        runStoreWrite {
+            dataStore.edit { prefs ->
+                val current = decodeServersForUpdate(prefs)
+                val updated = current.map { if (it.id == id) it.copy(token = token) else it }
+                prefs[keyServersJson] = json.encodeToString(updated)
+            }
+        }
+    }
+
+    /** Grants plaintext consent for a single server row. Consent lives on the row, so
+     * removing the server (removeServer) drops the consent with it. */
+    suspend fun grantPlaintextConsent(id: String) {
+        runStoreWrite {
+            dataStore.edit { prefs ->
+                val current = decodeServersForUpdate(prefs)
+                val updated = current.map { if (it.id == id) it.copy(plaintextConsent = true) else it }
+                prefs[keyServersJson] = json.encodeToString(updated)
+            }
         }
     }
 
@@ -258,9 +314,10 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
         port: Int,
         token: String?,
         hostname: String?,
-    ): Result<Unit> = runCatching {
+        useTls: Boolean,
+    ): Result<Unit> = runStoreWrite {
         dataStore.edit { prefs ->
-            val current = decodeServers(prefs)
+            val current = decodeServersForUpdate(prefs)
             val issues = ServerValidator.validate(
                 ip = ip,
                 port = port,
@@ -278,7 +335,10 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
                     port = port,
                     token = token,
                     hostname = hostname?.takeIf { h -> h.isNotBlank() },
-                    useTls = if (hostname.isNullOrBlank()) it.useTls else true,
+                    useTls = useTls,
+                    // Consent was given for one target; a new address must ask again.
+                    plaintextConsent = it.plaintextConsent && it.ip == ip && it.port == port &&
+                        it.hostname == hostname?.takeIf { h -> h.isNotBlank() },
                 ) else it
             }
             prefs[keyServersJson] = json.encodeToString(updated)

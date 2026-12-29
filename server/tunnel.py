@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -13,35 +14,61 @@ from typing import Callable
 logger = logging.getLogger("pchw.tunnel")
 
 
+_CLOUDFLARED_NAMES = ("cloudflared.exe", "cloudflared", "cloudflared-linux-amd64")
+
+
+def _is_executable(path: Path) -> bool:
+    """A cloudflared candidate must exist and be runnable.
+
+    On POSIX the executable bit decides; on Windows existence is enough
+    (a .exe is launched by extension). `shutil.which` already enforces this
+    for the PATH fallback, so this guards the bundled candidates.
+    """
+    if not path.exists():
+        return False
+    if sys.platform == "win32":
+        return True
+    return os.access(path, os.X_OK)
+
+
 def _find_cloudflared():
-    """Find cloudflared.exe - check multiple locations."""
-    candidates = []
+    """Find cloudflared - check bundled locations, then PATH.
+
+    Candidate order: each bundled directory position (MEIPASS/base and
+    parent/vendor variants, frozen or not) is tried with the names above in
+    order, so Windows keeps finding cloudflared.exe first. A missing
+    non-executable file is skipped. As a last resort, shutil.which("cloudflared")
+    resolves a PATH binary (POSIX executable-bit aware).
+    """
     if getattr(sys, "frozen", False):
         base = Path(sys.executable).parent
         meipass = Path(sys._MEIPASS)
-        candidates = [
-            meipass / "cloudflared.exe",
-            meipass / "vendor" / "cloudflared.exe",
-            base / "cloudflared.exe",
-            base / "vendor" / "cloudflared.exe",
-        ]
+        dirs = [meipass, meipass / "vendor", base, base / "vendor"]
     else:
         base = Path(__file__).resolve().parent
-        candidates = [
-            base / "cloudflared.exe",
-            base / "vendor" / "cloudflared.exe",
-            base.parent / "cloudflared.exe",
-            base.parent / "vendor" / "cloudflared.exe",
-        ]
-    for c in candidates:
-        if c.exists():
-            return c
-    return None
+        dirs = [base, base / "vendor", base.parent, base.parent / "vendor"]
+    for directory in dirs:
+        for name in _CLOUDFLARED_NAMES:
+            c = directory / name
+            if _is_executable(c):
+                return c
+    which = shutil.which("cloudflared")
+    return Path(which) if which is not None else None
 
 
 def find_cloudflared() -> Path | None:
     """Public wrapper around the module's cloudflared lookup."""
     return _find_cloudflared()
+
+
+def named_tunnel_command(cloudflared, config, name) -> list[str]:
+    """Build the named-tunnel command: `cloudflared tunnel --config <path> run <name>`.
+
+    --config binds to the `tunnel` parent command, not to the `run` subcommand.
+    Placing it after `run` (`tunnel run --config ...`) makes real cloudflared
+    reject it with `flag provided but not defined: -config` (BULGU-03).
+    """
+    return [str(cloudflared), "tunnel", "--config", str(config), "run", name]
 
 
 class TunnelState(Enum):
@@ -55,6 +82,19 @@ class TunnelState(Enum):
 class TunnelInfo:
     id: str
     name: str
+
+
+# Only a quick-tunnel URL of the form https://<sub>.trycloudflare.com is
+# accepted; the lookahead stops suffix bleed (e.g. x.trycloudflare.com.evil.com)
+# and any other https:// output (help text, docs links) is ignored entirely.
+_QUICK_URL_RE = re.compile(
+    r"https://[a-z0-9-]+\.trycloudflare\.com(?![\w.-])", re.IGNORECASE
+)
+
+
+def _origin_url(port: int, tls: bool) -> str:
+    """Origin address cloudflared dials: https when the local server has TLS."""
+    return f"{'https' if tls else 'http'}://localhost:{port}"
 
 
 class TunnelManager:
@@ -162,7 +202,7 @@ class TunnelManager:
             except Exception:
                 pass
 
-    def start_quick(self, port: int) -> bool:
+    def start_quick(self, port: int, tls: bool = False) -> bool:
         if not self._begin_start():
             return False
         cloudflared = self._finder()
@@ -172,7 +212,10 @@ class TunnelManager:
             return False
         if self._start_aborted():
             return False
-        cmd = [str(cloudflared), "tunnel", "--url", f"http://localhost:{port}"]
+        cmd = [str(cloudflared), "tunnel", "--url", _origin_url(port, tls)]
+        if tls:
+            # localhost only: the local server's self-signed cert is not publicly trusted.
+            cmd.append("--no-tls-verify")
         logger.info("starting cloudflare tunnel: %s", " ".join(cmd))
         try:
             process = subprocess.Popen(
@@ -226,14 +269,12 @@ class TunnelManager:
             return []
         tunnels: list[TunnelInfo] = []
         for line in (result.stdout or "").splitlines():
-            if line.startswith("ID") or line.startswith("---") or not line.strip():
-                continue
             parts = line.split()
-            if len(parts) >= 2:
+            if len(parts) >= 2 and _UUID_RE.match(parts[0]):
                 tunnels.append(TunnelInfo(id=parts[0], name=parts[1]))
         return tunnels
 
-    def start_named(self, name: str, hostname: str, port: int) -> bool:
+    def start_named(self, name: str, hostname: str, port: int, tls: bool = False) -> bool:
         # Single-start design: only the caller thread and the output reader mutate state.
         if not self._begin_start():
             return False
@@ -256,7 +297,7 @@ class TunnelManager:
                 return False
             if self._start_aborted():
                 return False
-            cfg_path = write_ingress_config(cfg_dir, tunnel_id, hostname, port)
+            cfg_path = write_ingress_config(cfg_dir, tunnel_id, hostname, port, tls=tls)
             if self._start_aborted():
                 return False
             if not route_dns(
@@ -270,7 +311,7 @@ class TunnelManager:
             if self._start_aborted():
                 return False
             process = subprocess.Popen(
-                [str(cloudflared), "tunnel", "run", "--config", str(cfg_path), name],
+                named_tunnel_command(cloudflared, cfg_path, name),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -309,14 +350,14 @@ class TunnelManager:
         ).start()
         return True
 
-    def apply_auto_start(self, port: int) -> bool:
+    def apply_auto_start(self, port: int, tls: bool = False) -> bool:
         # Synchronous (caller threads it); an already-running tunnel wins (spec 4.3).
         if self.is_running:
             return False
         cfg = self.get_config()
         if not (cfg.auto_start and cfg.tunnel_name and cfg.hostname):
             return False
-        return self.start_named(cfg.tunnel_name, cfg.hostname, port)
+        return self.start_named(cfg.tunnel_name, cfg.hostname, port, tls=tls)
 
     def login(self) -> bool:
         cloudflared = self._finder()
@@ -401,19 +442,14 @@ class TunnelManager:
         return tunnel_id
 
     def stop(self) -> None:
-        process = self._process
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except Exception:
-                try:
-                    process.kill()
-                    process.wait(timeout=5)
-                except Exception:
-                    pass
+        # Release _process FIRST: the output reader checks `self._process is
+        # process` after the process exits, so a deliberate stop must never be
+        # mistaken for a crash-exit (BULGU-20).
         with self._lock:
-            self._process = None
+            process, self._process = self._process, None
+        if process is not None:
+            self._terminate(process)
+        with self._lock:
             self._url = None
             self._tunnel_name = None
             self._last_error = None
@@ -447,34 +483,17 @@ class TunnelManager:
                 logger.exception("on_url subscriber raised")
 
     def _read_output(self, process: subprocess.Popen) -> None:
-        fallback_url: str | None = None
         for raw_line in process.stdout:
             line = raw_line.strip()
             logger.info("cloudflared: %s", line)
-            if "https://" not in line:
-                continue
-            line_generic: str | None = None
-            for word in line.split():
-                if not word.startswith("https://"):
-                    continue
-                word = word.rstrip(",/.;")
-                if "trycloudflare.com" in word:
-                    self._set_url(word)
-                    line_generic = None
-                    break
-                if line_generic is None:
-                    line_generic = word
-            if fallback_url is None and line_generic is not None:
-                fallback_url = line_generic
-        if fallback_url is not None:
-            # Secondary latch: only if no trycloudflare URL ever appeared
-            # (self._url latching is first-wins, so this is a no-op then).
-            self._set_url(fallback_url)
+            match = _QUICK_URL_RE.search(line)
+            if match:
+                self._set_url(match.group(0))
         process.wait()
         code = process.returncode
-        if code in (0, None):
-            return
         with self._lock:
+            # stop() releases _process first, so a deliberate stop lands here
+            # only via `self._process is not process` and stays OFF.
             if self._state is not TunnelState.RUNNING or self._process is not process:
                 return
             self._state = TunnelState.ERROR
@@ -558,14 +577,16 @@ def parse_tunnel_id(output: str) -> str | None:
     return None
 
 
-def write_ingress_config(config_dir: Path, tunnel_id: str, hostname: str, port: int) -> Path:
+def write_ingress_config(config_dir: Path, tunnel_id: str, hostname: str, port: int, tls: bool = False) -> Path:
     path = config_dir / "cloudflared" / "config.yml"
     path.parent.mkdir(parents=True, exist_ok=True)
+    origin = "    originRequest:\n      noTLSVerify: true\n" if tls else ""
     path.write_text(
         f"tunnel: {tunnel_id}\n"
         f"ingress:\n"
         f"  - hostname: {hostname}\n"
-        f"    service: http://localhost:{port}\n"
+        f"    service: {_origin_url(port, tls)}\n"
+        f"{origin}"
         f"  - service: http_status:404\n",
         encoding="utf-8",
     )
@@ -581,8 +602,6 @@ def route_dns(cloudflared: Path, tunnel_name: str, hostname: str, timeout: float
         return False
     combined = (result.stdout or "") + (result.stderr or "")
     if result.returncode == 0:
-        return True
-    if "already exists" in combined.lower():
         return True
     logger.error(
         "tunnel route dns exited %s: %s", result.returncode, combined.strip()

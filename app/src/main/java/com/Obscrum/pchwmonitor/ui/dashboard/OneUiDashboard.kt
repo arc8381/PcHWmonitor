@@ -159,7 +159,7 @@ fun OneUiDashboard(
     val memory: @Composable (Modifier) -> Unit = { m ->
         Block("Memory", m) {
             Big(n(ram?.usagePct, "%"), memoryColor, 46)
-            Line("Used", "${n(ram?.usedGb, "")} of ${n(ram?.totalGb, " GB")}")
+            Line("Used", "${n(ram?.usedGb?.let { kotlin.math.round(it) }, "")} of ${n(ram?.totalGb?.let { kotlin.math.round(it) }, " GB")}")
             Line("Speed", n(ram?.clockMhz, " MT/s"))
             Graph(history.ram, memoryColor, 100f)
             val vramUsed = gpu?.vramUsedMb

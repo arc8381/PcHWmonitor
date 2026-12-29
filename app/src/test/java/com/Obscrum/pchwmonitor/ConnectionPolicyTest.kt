@@ -1,6 +1,7 @@
 package com.Obscrum.pchwmonitor
 
 import com.Obscrum.pchwmonitor.data.AppSettings
+import com.Obscrum.pchwmonitor.data.ConnectionKey
 import com.Obscrum.pchwmonitor.data.ConnectionPlan
 import com.Obscrum.pchwmonitor.data.ServerConfig
 import com.Obscrum.pchwmonitor.data.network.ConnectionState
@@ -8,12 +9,19 @@ import com.Obscrum.pchwmonitor.data.ThemeMode
 import com.Obscrum.pchwmonitor.data.isInsecureConnection
 import com.Obscrum.pchwmonitor.data.planConnections
 import com.Obscrum.pchwmonitor.data.planOnStop
+import com.Obscrum.pchwmonitor.data.resolveActiveServerId
+import com.Obscrum.pchwmonitor.data.ActiveUiState
+import com.Obscrum.pchwmonitor.data.clearedActiveUiState
+import com.Obscrum.pchwmonitor.data.decideEnsureController
+import com.Obscrum.pchwmonitor.data.EnsureControllerDecision
+import com.Obscrum.pchwmonitor.data.pinChanged
 import com.Obscrum.pchwmonitor.data.requiresPlaintextConsent
 import com.Obscrum.pchwmonitor.data.toConnectionKey
 import com.Obscrum.pchwmonitor.ui.dashboard.DashboardLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,6 +35,7 @@ class ConnectionPolicyTest {
         hostname: String? = null,
         useTls: Boolean = false,
         trustedCertHash: String? = null,
+        plaintextConsent: Boolean = false,
         name: String = "name-$id",
     ) = ServerConfig(
         id = id,
@@ -37,6 +46,7 @@ class ConnectionPolicyTest {
         trustedCertHash = trustedCertHash,
         useTls = useTls,
         hostname = hostname,
+        plaintextConsent = plaintextConsent,
     )
 
     private fun applyPlan(current: Map<String, ServerConfig>, plan: ConnectionPlan): Map<String, ServerConfig> {
@@ -231,14 +241,52 @@ class ConnectionPolicyTest {
     }
 
     @Test
+    fun planOnStop_snapshotsKeys_isNotAffectedByLaterMapMutation() {
+        val a = cfg("a")
+        val b = cfg("b")
+        val current = mutableMapOf("a" to a, "b" to b)
+
+        val plan = planOnStop(current = current, backgroundAll = false)
+
+        // Mutating the input map after the call must not change the returned plan (CME regression).
+        current["c"] = cfg("c")
+        current.remove("a")
+
+        assertEquals(emptyMap<String, ServerConfig>(), plan.connect)
+        assertEquals(setOf("a", "b"), plan.disconnect)
+        assertEquals(emptySet<String>(), plan.dispose)
+    }
+
+    @Test
+    fun resolveActiveServerId_trustsSettings_overStaleInMemoryId() {
+        val key = ConnectionKey(
+            servers = listOf(cfg("a"), cfg("b")),
+            activeServerId = "b",
+            backgroundConnectAll = false,
+        )
+        // Stale in-memory id "a" must not win; persisted settings say "b".
+        assertEquals("b", resolveActiveServerId(_currentInMemory = "a", key = key))
+    }
+
+    @Test
     fun requiresPlaintextConsent_onlyForPlaintextWithToken() {
-        val plain = ServerConfig(id = "a", name = "", ip = "1.2.3.4", port = 8765, token = "t") // useTls=false
+        val plain = ServerConfig(id = "a", name = "", ip = "1.2.3.4", port = 8765, token = "t") // useTls=false, plaintextConsent=false
         val tls = plain.copy(useTls = true)
         val noToken = plain.copy(token = null)
-        assertTrue(requiresPlaintextConsent(plain, consentGranted = false))
-        assertFalse(requiresPlaintextConsent(plain, consentGranted = true))
-        assertFalse(requiresPlaintextConsent(tls, consentGranted = false))
-        assertFalse(requiresPlaintextConsent(noToken, consentGranted = false))
+        val consented = plain.copy(plaintextConsent = true)
+        assertTrue(requiresPlaintextConsent(plain))
+        assertFalse(requiresPlaintextConsent(consented))
+        assertFalse(requiresPlaintextConsent(tls))
+        assertFalse(requiresPlaintextConsent(noToken))
+    }
+
+    @Test
+    fun requiresPlaintextConsent_isPerServer_consentGrantedForA_notForB() {
+        // Consent lives on the server row: granting it for A must not satisfy B.
+        val a = cfg("a", plaintextConsent = true)
+        val b = cfg("b", plaintextConsent = false)
+        assertFalse(requiresPlaintextConsent(a))
+        assertTrue(requiresPlaintextConsent(b))
     }
 
     @Test
@@ -249,5 +297,51 @@ class ConnectionPolicyTest {
         assertFalse(isInsecureConnection(ConnectionState.DISCONNECTED, plain))
         assertFalse(isInsecureConnection(ConnectionState.CONNECTED, plain.copy(useTls = true)))
         assertFalse(isInsecureConnection(ConnectionState.CONNECTED, null))
+    }
+
+    @Test
+    fun clearedActiveUiState_isNullStatusDisconnectedAndCleared() {
+        // The state collectFromActiveController resets to before (re)collecting from the
+        // live controller: nothing from a previous PC may linger (BULGU-33).
+        val s = clearedActiveUiState()
+        assertNull(s.status)
+        assertEquals(ConnectionState.DISCONNECTED, s.connection)
+        assertNull(s.lastError)
+        assertNull(s.pendingCertHash)
+        assertFalse(s.insecureConnection)
+    }
+
+    @Test
+    fun pinChanged_decidesControllerRecreation() {
+        // The cert pin is baked into the WebSocketClient at construction, so any change
+        // requires a fresh controller; null-to-null is not a change (BULGU-33).
+        assertFalse(pinChanged(null, null))
+        assertTrue(pinChanged(null, "sha256/abc"))
+        assertFalse(pinChanged("sha256/abc", "sha256/abc"))
+        assertTrue(pinChanged("sha256/abc", null))
+        assertTrue(pinChanged("sha256/abc", "sha256/def"))
+    }
+
+    @Test
+    fun decideEnsureController_noController_creates() {
+        // No live controller for the id: always create (record the new pin).
+        assertEquals(EnsureControllerDecision.Replace("sha256/abc"), decideEnsureController(false, null, "sha256/abc"))
+        assertEquals(EnsureControllerDecision.Replace(null), decideEnsureController(false, null, null))
+    }
+
+    @Test
+    fun decideEnsureController_controllerPresent_samePin_reuses() {
+        // Same pin: the existing controller is still valid; no disposal/recreation.
+        assertEquals(EnsureControllerDecision.ReuseExisting, decideEnsureController(true, "sha256/abc", "sha256/abc"))
+        assertEquals(EnsureControllerDecision.ReuseExisting, decideEnsureController(true, null, null))
+    }
+
+    @Test
+    fun decideEnsureController_controllerPresent_pinChanged_replaces() {
+        // Pin changed: the pin is baked into the WebSocketClient at construction, so the old
+        // controller must be disposed and a new one created (BULGU-33).
+        assertEquals(EnsureControllerDecision.Replace("sha256/def"), decideEnsureController(true, "sha256/abc", "sha256/def"))
+        assertEquals(EnsureControllerDecision.Replace(null), decideEnsureController(true, "sha256/abc", null))
+        assertEquals(EnsureControllerDecision.Replace("sha256/abc"), decideEnsureController(true, null, "sha256/abc"))
     }
 }

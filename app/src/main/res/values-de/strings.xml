@@ -106,6 +106,7 @@
 <string name="notification_waiting_data">Warte auf Daten…</string>
 <string name="notification_connecting">Verbinden…</string>
 <string name="notification_disconnected">Getrennt</string>
+<string name="fgs_timeout_paused">Background monitoring paused after 6 hours. Reopen the app to resume.</string>
     <string name="qr_scan">Per QR ausfüllen</string>
     <string name="custom_background">Eigener Hintergrund</string>
     <string name="custom_background_enable">Eigenen Hintergrund aktivieren</string>
@@ -165,6 +166,7 @@
     <string name="err_empty_ip">Serveradresse ist erforderlich</string>
     <string name="err_invalid_port">Port muss eine Zahl zwischen 1 und 65535 sein</string>
     <string name="err_duplicate_name">Ein Server mit diesem Namen existiert bereits</string>
+    <string name="server_save_failed">Couldn\'t save — the stored server list couldn\'t be read. No changes were made.</string>
     <string name="default_server_name">PC</string>
     <string name="notif_cpu_usage">CPU: %1$.0f%%</string>
     <string name="notif_cpu_temp">CPU: %1$.0f°C</string>
@@ -195,4 +197,6 @@
     <string name="setup_info_got_it">Verstanden</string>
     <string name="setup_info_copied">Link kopiert</string>
     <string name="setup_help_description">Einrichtungshilfe</string>
+    <string name="use_tls_toggle">Use TLS (wss://)</string>
+    <string name="err_invalid_hostname">Hostname could not be parsed</string>
 </resources>

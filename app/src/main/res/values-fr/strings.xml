@@ -106,6 +106,7 @@
 <string name="notification_waiting_data">En attente de données…</string>
 <string name="notification_connecting">Connexion…</string>
 <string name="notification_disconnected">Déconnecté</string>
+<string name="fgs_timeout_paused">Background monitoring paused after 6 hours. Reopen the app to resume.</string>
     <string name="qr_scan">Remplir via QR</string>
     <string name="custom_background">Arrière-plan personnalisé</string>
     <string name="custom_background_enable">Activer l\'arrière-plan personnalisé</string>
@@ -165,6 +166,7 @@
     <string name="err_empty_ip">L\'adresse du serveur est requise</string>
     <string name="err_invalid_port">Le port doit être un nombre entre 1 et 65535</string>
     <string name="err_duplicate_name">Un serveur portant ce nom existe déjà</string>
+    <string name="server_save_failed">Couldn\'t save — the stored server list couldn\'t be read. No changes were made.</string>
     <string name="default_server_name">PC</string>
     <string name="notif_cpu_usage">CPU: %1$.0f%%</string>
     <string name="notif_cpu_temp">CPU: %1$.0f°C</string>
@@ -195,4 +197,6 @@
     <string name="setup_info_got_it">Compris</string>
     <string name="setup_info_copied">Lien copié</string>
     <string name="setup_help_description">Aide à la configuration</string>
+    <string name="use_tls_toggle">Use TLS (wss://)</string>
+    <string name="err_invalid_hostname">Hostname could not be parsed</string>
 </resources>

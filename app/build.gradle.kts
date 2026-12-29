@@ -29,9 +29,9 @@ android {
     defaultConfig {
         applicationId = "com.Obscrum.pchwmonitor"
         minSdk = 24
-        targetSdk = 36
-        versionCode = 13
-        versionName = "1.7.0"
+        targetSdk = 37
+        versionCode = 14
+        versionName = "1.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -45,6 +45,14 @@ android {
                 keyPassword = keystoreProps["keyPassword"] as String
             }
         }
+    }
+
+    // Unit tests run on plain JVM: android.util.Log is only called on the
+    // unexpected-write path (kept strictly off the expected decode-abort path),
+    // but existing tests drive validation failures into it, so let stubs
+    // return defaults instead of throwing "not mocked".
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     buildTypes {

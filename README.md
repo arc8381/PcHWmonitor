@@ -21,7 +21,7 @@
   <img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="60">
 </a>
 <a href="https://f-droid.org/packages/com.Obscrum.pchwmonitor/" target="_blank">
-  <img src="https://f-droid.org/assets/badges/get-it-on_en.png" alt="Get it on F-Droid" height="60">
+  <img src="https://f-droid.org/badge/get-it-on.png" alt="Get it on F-Droid" height="60">
 </a>
 
 <p>
@@ -144,10 +144,57 @@ python3 -m venv .venv
 **Verify the server:**
 
 ```bash
-curl http://localhost:8765/health          # {"ok":true,"source":"..."}
+curl http://localhost:8765/health          # {"ok":true}
 .venv/bin/python smoke_test.py             # verifies welcome + 3 status messages
-.venv/bin/python -m pytest tests -v        # 78 server tests
+.venv/bin/python -m pytest tests -v        # 142 server tests
 ```
+
+#### Linux server
+
+**Packaged binary:** download `PcHwMonitor` from [GitHub Releases](https://github.com/Xeakaes/PcHWmonitor/releases) — CI attaches `dist/PcHwMonitor` on every `v*` tag (the release asset is `PcHwMonitor`, not `PcHwMonitor-linux-x86_64`):
+
+```bash
+chmod +x PcHwMonitor
+./PcHwMonitor --port 8765
+```
+
+**From source:**
+
+```bash
+cd server
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python main.py
+```
+
+**First run.** The console prints an **access token** (also saved to `~/.config/pchwmonitor/token`):
+
+```
+--------------------------------------------------
+  ACCESS TOKEN: <token>
+  Enter this in the Android app's Access Key field
+--------------------------------------------------
+```
+
+On your phone, tap **Fill via QR** and scan the tray QR, or enter IP (e.g. `192.168.1.50`), port `8765` and the token, then **Connect**.
+
+**Tray / QR.** The frozen Linux build opens the tray on desktop sessions and keeps the Windows-style menu (**Show QR**, **Copy connection info**, **Info**, tunnel controls). It falls back to headless automatically over SSH or when no display is available. Headless startup prints an ASCII QR for immediate phone pairing plus the access token. Debian/Ubuntu users can install `pchwmonitor_1.7_amd64.deb`; it provides a normal double-clickable GUI app and keeps the tray-first launch behavior.
+
+With the tray available, its menu shows the QR code. Without it, confirm the server with:
+
+```bash
+python main.py status   # source=linux port=8765 tunnel=off
+python main.py stop
+python main.py tunnel on|off   # quick tunnel (needs cloudflared)
+```
+
+Control subcommands are POSIX-only; on Windows they print "use the tray".
+
+**Sensors.** `--source auto` (default) on Linux uses the native `linux` source: CPU/RAM/disk/net from `psutil`, temperatures and fans from `/sys/class/hwmon`, and NVIDIA GPU via `nvidia-smi` when installed (optional). It never touches LibreHardwareMonitor. **FPS is Windows-only** (PresentMon); on Linux `fps` is `null`.
+
+**cloudflared.** A system `cloudflared` found on `PATH` (`shutil.which`) works, or place it next to the executable / in `server/vendor`. Tunnel flags: `--tunnel quick | --tunnel <name> --tunnel-hostname <host>`.
+
+**TLS.** `--ssl-cert auto` generates a self-signed certificate on Linux as well.
 
 #### Android Setup
 
@@ -156,7 +203,7 @@ curl http://localhost:8765/health          # {"ok":true,"source":"..."}
 adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Tests: `./gradlew :app:testDebugUnitTest` (141 unit tests)
+Tests: `./gradlew :app:testDebugUnitTest` (188 unit tests)
 
 **Something not working?** Report it on the [GitHub Issues](https://github.com/Xeakaes/PcHWmonitor/issues) page.
 
@@ -418,10 +465,57 @@ python3 -m venv .venv
 **Sunucuyu doğrula:**
 
 ```bash
-curl http://localhost:8765/health          # {"ok":true,"source":"..."}
+curl http://localhost:8765/health          # {"ok":true}
 .venv/bin/python smoke_test.py             # welcome + 3 status mesajı doğrular
-.venv/bin/python -m pytest tests -v        # 78 sunucu testi
+.venv/bin/python -m pytest tests -v        # 142 sunucu testi
 ```
+
+#### Linux sunucu
+
+**Paketli ikili dosya:** [GitHub Releases](https://github.com/Xeakaes/PcHWmonitor/releases) sayfasından `PcHwMonitor`'ü indirin — CI her `v*` tag'inde `dist/PcHwMonitor`'yi ekler (yayın varlığı `PcHwMonitor`dır, `PcHwMonitor-linux-x86_64` değildir):
+
+```bash
+chmod +x PcHwMonitor
+./PcHwMonitor --port 8765
+```
+
+**Kaynaktan çalıştırma:**
+
+```bash
+cd server
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python main.py
+```
+
+**İlk çalıştırma.** Konsol bir **erişim anahtarı** yazdırır (ayrıca `~/.config/pchwmonitor/token` dosyasına kaydedilir):
+
+```
+--------------------------------------------------
+  ERIŞİM ANAHTARI: <token>
+  Bunu Android uygulamasının Erişim Anahtarı alanına girin
+--------------------------------------------------
+```
+
+Telefonda **QR ile doldur**'a dokunup tepsideki QR kodunu okutun, ya da IP (örn. `192.168.1.50`), port `8765` ve token'ı girip **Bağlan**'a basın.
+
+**Tepsi / QR.** Dondurulmuş Linux derlemesi masaüstü oturumunda tepsi simgesini açar ve Windows'taki menüyle aynı işlevleri verir (**Show QR**, **Copy connection info**, **Info**, tunnel kontrolleri). SSH veya görüntü sistemi bulunmuyorsa otomatik olarak headless moda düşer. Headless açılışta telefon eşlemesi için ASCII QR ve erişim anahtarı konsola yazdırılır. Debian/Ubuntu kullanıcıları `pchwmonitor_1.7_amd64.deb` paketini kurabilir; bu paket normal çift tıklanabilir GUI uygulaması ve tepsi öncelikli açılış sağlar.
+
+Tepsi mevcut olduğunda menüsü QR kodu gösterir. Değilse sunucuyu şu şekilde doğrulayın:
+
+```bash
+python main.py status   # source=linux port=8765 tunnel=off
+python main.py stop
+python main.py tunnel on|off   # hızlı tunnel (cloudflared gerektirir)
+```
+
+Kontrol alt komutları yalnızca POSIX'te çalışır; Windows'da "use the tray" mesajı yazar.
+
+**Sensörler.** `--source auto` (varsayılan) Linux'ta yerel `linux` kaynağını kullanır: CPU/RAM/disk/ağ `psutil` ile, sıcaklık ve fanlar `/sys/class/hwmon`'dan, NVIDIA GPU ise kuruluysa `nvidia-smi` üzerinden (isteğe bağlı). LibreHardwareMonitor'a asla dokunmaz. **FPS yalnızca Windows'tadır** (PresentMon); Linux'ta `fps` değeri `null`'dır.
+
+**cloudflared.** Sistemde `PATH` üzerindeki `cloudflared` (`shutil.which`) çalışır, ya da ikili dosyanın yanına / `server/vendor` klasörüne koyun. Tunnel bayrakları: `--tunnel quick | --tunnel <name> --tunnel-hostname <host>`.
+
+**TLS.** `--ssl-cert auto` Linux'ta da kendinden imzalı bir sertifika oluşturur.
 
 #### Android Kurulumu
 
@@ -430,7 +524,7 @@ curl http://localhost:8765/health          # {"ok":true,"source":"..."}
 adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Testler: `./gradlew :app:testDebugUnitTest` (141 birim testi)
+Testler: `./gradlew :app:testDebugUnitTest` (188 birim testi)
 
 **Sorun mu var?** [GitHub Issues](https://github.com/Xeakaes/PcHWmonitor/issues) sayfasından bildir.
 

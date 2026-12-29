@@ -123,21 +123,6 @@ fun ServersScreen(
                 .padding(horizontal = 16.dp),
         ) {
             Spacer(modifier = Modifier.height(16.dp))
-            Button(
-                onClick = {
-                    qrLauncher.launch(
-                        ScanOptions().apply {
-                            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                            setPrompt(qrPrompt)
-                            setBeepEnabled(false)
-                            setOrientationLocked(true)
-                        },
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(text = stringResource(R.string.servers_qr_action))
-            }
             if (servers.isEmpty()) {
                 EmptyStateCta(
                     title = stringResource(R.string.servers_empty_title),

@@ -30,6 +30,39 @@ def test_parse_csv_line_missing_column_returns_none():
     assert parse_csv_line(header.split(","), "game.exe,1234,Flip") is None
 
 
+def test_parses_presentmon_2x_header():
+    header = "Application,ProcessID,PresentMode,MsBetweenPresents".split(",")
+    assert parse_csv_line(header, "game.exe,42,Hardware: Independent Flip,6.94") == ("game.exe", 6.94)
+
+
+def test_read_detects_2x_header_case_insensitively():
+    # Drives the live reader path (_read) end-to-end with a 2.x header
+    # ("MsBetweenPresents", capital M). The exact-case check in _read must
+    # miss it, so parse_csv_line never runs and nothing is captured.
+    header = "Application,ProcessID,PresentMode,MsBetweenPresents"
+    lines = [
+        header + "\n",
+        "game.exe,42,Hardware: Independent Flip,6.94\n",
+    ]
+    adapter = PresentMonFps("presentmon.exe")
+    live = _LiveStdout(lines)
+    adapter._proc = _FakeProc(live)
+    reader = threading.Thread(target=adapter._read, daemon=True)
+    reader.start()
+    deadline = time.monotonic() + 2.0
+    captured = None
+    while time.monotonic() < deadline:
+        if adapter._entries:
+            captured = adapter._entries[-1]
+            break
+        time.sleep(0.005)
+    live._done = True
+    reader.join(timeout=2.0)
+    assert captured is not None, "2.x header was not detected; parse_csv_line never ran"
+    assert captured[0] == "game.exe"
+    assert captured[2] == 6.94
+
+
 def test_compute_fps_returns_none_for_few_entries():
     assert compute_fps([("game.exe", time.monotonic(), 16.7)], time.monotonic()) is None
 
@@ -84,6 +117,26 @@ def test_current_falls_back_to_last_two_when_interval_has_one_frame():
     assert info is not None
     # interval has 1 frame -> fall back to frames[-2:] (both frames), mean 60 ms -> 16.7 fps
     assert info.current == 16.7
+
+
+def test_compute_fps_reports_busiest_non_compositor_app():
+    now = time.monotonic()
+    # game.exe at 144 fps (~6.94 ms/frame) vs dwm.exe at 60 fps (~16.67 ms/frame),
+    # interleaved over the last 10 s; a final dwm.exe frame makes it the last frame.
+    entries = []
+    t = now - 10.0
+    while t <= now:
+        entries.append(("game.exe", t, 1000.0 / 144.0))
+        t += 1.0 / 144.0
+    t = now - 10.0
+    while t <= now:
+        entries.append(("dwm.exe", t, 1000.0 / 60.0))
+        t += 1.0 / 60.0
+    entries.append(("dwm.exe", now, 1000.0 / 60.0))
+    entries.sort(key=lambda e: e[1])
+    info = compute_fps(entries, now)
+    assert info is not None
+    assert info.name == "game.exe"
 
 
 class _FakeStdout:

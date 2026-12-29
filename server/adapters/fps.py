@@ -4,15 +4,16 @@ import math
 import subprocess
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 
 from schema import FpsInfo
 
 
 def parse_csv_line(header: list[str], line: str) -> tuple[str, float] | None:
     try:
-        idx_app = header.index("Application")
-        idx_ms = header.index("msBetweenPresents")
+        lowered = [h.lower() for h in header]
+        idx_app = lowered.index("application")
+        idx_ms = lowered.index("msbetweenpresents")
     except ValueError:
         return None
     parts = next(csv.reader(io.StringIO(line)))
@@ -33,11 +34,21 @@ def _percentile(values: list[float], pct: float) -> float:
     return ordered[idx]
 
 
+# Compositors keep producing frames; they must not become the FPS label target.
+_COMPOSITORS = frozenset({"dwm.exe"})
+
+
+def _busiest_app(window: list[tuple[str, float, float]], since: float) -> str:
+    names = [name for name, ts, _ in window if ts >= since] or [name for name, _, _ in window]
+    apps = [name for name in names if name.lower() not in _COMPOSITORS] or names
+    return Counter(apps).most_common(1)[0][0]
+
+
 def compute_fps(entries: list[tuple[str, float, float]], now: float, interval_s: float = 2.0, window_s: float = 30.0) -> FpsInfo | None:
     window = [e for e in entries if e[1] >= now - window_s]
     if not window:
         return None
-    app = window[-1][0]
+    app = _busiest_app(window, now - interval_s)
     frames = [(ts, ms) for name, ts, ms in window if name == app]
     if len(frames) < 2:
         return None
@@ -73,6 +84,8 @@ class PresentMonFps:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except OSError:
@@ -85,18 +98,21 @@ class PresentMonFps:
     def _read(self) -> None:
         if self._proc is None or self._proc.stdout is None:
             return
-        header: list[str] | None = None
-        for raw in self._proc.stdout:
-            line = raw.lstrip("\ufeff").strip()
-            if header is None:
-                if "msBetweenPresents" in line:
-                    header = line.split(",")
-                continue
-            parsed = parse_csv_line(header, line)
-            if parsed is not None:
-                self._entries.append((parsed[0], time.monotonic(), parsed[1]))
-        self._entries.clear()
-        self._stop.set()
+        try:
+            header: list[str] | None = None
+            for raw in self._proc.stdout:
+                line = raw.lstrip("\ufeff").strip()
+                if header is None:
+                    if "msbetweenpresents" in line.lower():
+                        header = line.split(",")
+                    continue
+                parsed = parse_csv_line(header, line)
+                if parsed is not None:
+                    self._entries.append((parsed[0], time.monotonic(), parsed[1]))
+        finally:
+            # Never leave a dead reader reporting stale FPS.
+            self._entries.clear()
+            self._stop.set()
 
     def sample(self) -> FpsInfo | None:
         if not self._entries or self._stop.is_set():

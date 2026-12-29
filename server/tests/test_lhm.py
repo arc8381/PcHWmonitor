@@ -68,6 +68,39 @@ def test_lhm_maps_all_sensors():
     assert msg.pc.source == "librehardwaremonitor"
 
 
+def test_lhm_amd_zen_sensor_names():
+    # AMD Zen sensor names per LHM 0.9.6 (Amd17Cpu.cs): Core (Tctl/Tdie) temp,
+    # Package power, Core #N clocks. No real AMD hardware; fixture evidence only.
+    payload = {
+        "Identifier": "/lhm",
+        "Text": "LibreHardwareMonitor",
+        "Children": [
+            {
+                "Identifier": "/lhm/cpu/0",
+                "Text": "AMD Ryzen 7 7700X",
+                "HardwareType": "Cpu",
+                "Children": [
+                    { "Text": "Core (Tctl/Tdie)", "SensorType": "Temperature", "Value": 65.5 },
+                    { "Text": "Package", "SensorType": "Power", "Value": 88.0 },
+                    { "Text": "Core #0", "SensorType": "Clock", "Value": 4200.0 },
+                    { "Text": "Core #1", "SensorType": "Clock", "Value": 4150.0 },
+                    { "Text": "Core #2", "SensorType": "Clock", "Value": 4300.0 },
+                    { "Text": "Core #3", "SensorType": "Clock", "Value": 4100.0 },
+                ],
+            }
+        ],
+    }
+    msg = _adapter(payload).fetch()
+
+    assert msg.available is True
+    assert msg.error is None
+    assert msg.cpu is not None
+    assert msg.cpu.name == "AMD Ryzen 7 7700X"
+    assert msg.cpu.tempC == 65.5
+    assert msg.cpu.powerW == 88.0
+    assert msg.cpu.clockMhz == 4300.0
+
+
 def test_lhm_unavailable_on_transport_error():
     msg = _adapter(error=True).fetch()
     assert msg.available is False
@@ -123,3 +156,73 @@ def test_parse_no_fans_returns_none():
     adapter = LhmAdapter(lhm_url="http://x", http_client=object())
     root = {"Children": [{"HardwareId": "/cpu", "Children": []}]}
     assert adapter._parse_fans(_hardware_nodes(root)) is None
+
+
+def test_loads_drops_nan_core_values():
+    from adapters.lhm import _loads
+
+    sensors = [
+        {"SensorType": "Load", "Text": "CPU Core #0", "Value": float("nan")},
+        {"SensorType": "Load", "Text": "CPU Core #1", "Value": 5.0},
+    ]
+    assert _loads(sensors) == [5.0]
+
+
+def test_loads_all_nan_returns_none():
+    from adapters.lhm import _loads
+
+    sensors = [
+        {"SensorType": "Load", "Text": "CPU Core #0", "Value": float("nan")},
+        {"SensorType": "Load", "Text": "CPU Core #1", "Value": float("nan")},
+    ]
+    assert _loads(sensors) is None
+
+
+def test_loads_nan_keeps_message_available():
+    adapter = LhmAdapter(lhm_url="http://x", http_client=object())
+    root = {
+        "Children": [
+            {
+                "Identifier": "/lhm/cpu/0",
+                "Text": "Intel Core i7-13700K",
+                "HardwareType": "Cpu",
+                "Children": [
+                    {"SensorType": "Load", "Text": "CPU Total", "Value": 34.5},
+                    {"SensorType": "Load", "Text": "CPU Core #0", "Value": float("nan")},
+                    {"SensorType": "Load", "Text": "CPU Core #1", "Value": 5.0},
+                ],
+            }
+        ]
+    }
+    msg = adapter._parse(root)
+
+    assert msg.available is True
+    assert msg.error is None
+    assert msg.cpu is not None
+    assert msg.cpu.loads == [5.0]
+
+
+def test_parse_drops_non_finite_temp_keeps_available():
+    # AMD Tctl can report NaN; a non-finite temp must not reach the message,
+    # otherwise json emits invalid strict JSON and the client rejects the
+    # whole payload.
+    adapter = LhmAdapter(lhm_url="http://x", http_client=object())
+    root = {
+        "Children": [
+            {
+                "Identifier": "/lhm/cpu/0",
+                "Text": "AMD Ryzen 7 7700X",
+                "HardwareType": "Cpu",
+                "Children": [
+                    {"SensorType": "Temperature", "Text": "Core (Tctl/Tdie)", "Value": float("nan")},
+                    {"SensorType": "Temperature", "Text": "Core (Tctl/Tdie)", "Value": float("inf")},
+                ],
+            }
+        ]
+    }
+    msg = adapter._parse(root)
+
+    assert msg.available is True
+    assert msg.error is None
+    assert msg.cpu is not None
+    assert msg.cpu.tempC is None

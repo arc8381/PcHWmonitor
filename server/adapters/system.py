@@ -150,20 +150,27 @@ class SystemAdapter:
             self._last_time = now
             return None, None
 
-        dt = max(now - self._last_time, self._interval)
+        dt = max(now - self._last_time, self._interval, 0.001)
         last_io, last_net = self._last
         self._last = (io, net)
         self._last_time = now
 
-        disk = DiskInfo(
-            usagePct=usage_pct,
-            drives=drives,
-            procs=self._procs(now),
-            readMbPerSec=round(max(io.read_bytes - last_io.read_bytes, 0) / _MB / dt, 3),
-            writeMbPerSec=round(max(io.write_bytes - last_io.write_bytes, 0) / _MB / dt, 3),
-        )
-        net_info = NetInfo(
-            downloadMbPerSec=round(max(net.bytes_recv - last_net.bytes_recv, 0) / _MB / dt, 3),
-            uploadMbPerSec=round(max(net.bytes_sent - last_net.bytes_sent, 0) / _MB / dt, 3),
-        )
+        # Guard both sides of the delta: psutil may return None for either
+        # sample (BULGU-18 trigger; neutralized by BULGU-25). Never fabricate
+        # rates from a missing counter.
+        disk = None
+        if io is not None and last_io is not None:
+            disk = DiskInfo(
+                usagePct=usage_pct,
+                drives=drives,
+                procs=self._procs(now),
+                readMbPerSec=round(max(io.read_bytes - last_io.read_bytes, 0) / _MB / dt, 3),
+                writeMbPerSec=round(max(io.write_bytes - last_io.write_bytes, 0) / _MB / dt, 3),
+            )
+        net_info = None
+        if net is not None and last_net is not None:
+            net_info = NetInfo(
+                downloadMbPerSec=round(max(net.bytes_recv - last_net.bytes_recv, 0) / _MB / dt, 3),
+                uploadMbPerSec=round(max(net.bytes_sent - last_net.bytes_sent, 0) / _MB / dt, 3),
+            )
         return disk, net_info

@@ -12,8 +12,11 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import com.Obscrum.pchwmonitor.data.AppSettings
 import com.Obscrum.pchwmonitor.data.AppError
+import com.Obscrum.pchwmonitor.data.clearedActiveUiState
 import com.Obscrum.pchwmonitor.data.ConnectionKey
 import com.Obscrum.pchwmonitor.data.ConnectionPlan
+import com.Obscrum.pchwmonitor.data.decideEnsureController
+import com.Obscrum.pchwmonitor.data.EnsureControllerDecision
 import com.Obscrum.pchwmonitor.data.isInsecureConnection
 import com.Obscrum.pchwmonitor.data.requiresPlaintextConsent
 import com.Obscrum.pchwmonitor.data.ServerConfig
@@ -21,6 +24,7 @@ import com.Obscrum.pchwmonitor.data.SettingsStore
 import com.Obscrum.pchwmonitor.data.ThemeMode
 import com.Obscrum.pchwmonitor.data.planConnections
 import com.Obscrum.pchwmonitor.data.planOnStop
+import com.Obscrum.pchwmonitor.data.resolveActiveServerId
 import com.Obscrum.pchwmonitor.data.toConnectionKey
 import com.Obscrum.pchwmonitor.data.local.HistoryDb
 import com.Obscrum.pchwmonitor.data.local.HistoryRepository
@@ -96,8 +100,13 @@ class MonitorViewModel(private val app: Application) : AndroidViewModel(app) {
     // Track collect jobs to cancel on server switch
     private val activeCollectJobs = mutableListOf<Job>()
 
+    // Servers still waiting for a plaintext consent answer; the dialog shows one at a time.
+    // Must stay above init: applyPlan can run while the constructor is still executing.
+    private val consentQueue = LinkedHashMap<String, ServerConfig>()
+
     // Multi-PC state
     private val _controllers = mutableMapOf<String, MonitorController>()
+    private val controllerPins = mutableMapOf<String, String?>()
     private val connectedConfigs = mutableMapOf<String, ServerConfig>()
     private val _activeServerId = MutableStateFlow<String?>(null)
     val activeServerId: StateFlow<String?> = _activeServerId.asStateFlow()
@@ -112,6 +121,23 @@ class MonitorViewModel(private val app: Application) : AndroidViewModel(app) {
     val lastError: StateFlow<AppError?> = _lastError.asStateFlow()
 
     val discovery = DiscoveryService(viewModelScope, app)
+
+    // Kept in a field so onCleared() can remove it from ProcessLifecycleOwner (BULGU-35).
+    private val lifecycleHandler = BackgroundConnectionHandler(
+        onForeground = {
+            applyPlan(
+                planConnections(
+                    servers = settings.value.servers,
+                    activeId = _activeServerId.value,
+                    backgroundAll = settings.value.backgroundConnectAll,
+                    current = connectedConfigs,
+                ),
+            )
+        },
+        onBackground = {
+            applyPlan(planOnStop(connectedConfigs, settings.value.backgroundConnectAll))
+        },
+    )
 
     init {
         viewModelScope.launch {
@@ -128,38 +154,37 @@ class MonitorViewModel(private val app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            settings.collect { s ->
-                // Load custom background if enabled
-                if (s.customBackgroundEnabled && s.customBackgroundUri != null) {
-                    loadCustomBackground()
+            settings.map { it.customBackgroundEnabled to it.customBackgroundUri }
+                .distinctUntilChanged()
+                .collect { (enabled, uri) ->
+                    // Only reload the background when the (enabled, uri) pair actually changes;
+                    // unrelated settings changes no longer trigger a decode.
+                    if (enabled && uri != null) {
+                        loadCustomBackground()
+                    }
                 }
-                if (s.backgroundConnectAll) {
-                    runCatching { MonitorNotificationService.start(app) }
-                } else {
-                    MonitorNotificationService.stop(app)
-                }
-            }
         }
-        ProcessLifecycleOwner.get().lifecycle.addObserver(
-            BackgroundConnectionHandler(
-                onForeground = {
-                    applyPlan(
-                        planConnections(
-                            servers = settings.value.servers,
-                            activeId = _activeServerId.value,
-                            backgroundAll = settings.value.backgroundConnectAll,
-                            current = connectedConfigs,
-                        ),
-                    )
-                },
-                onBackground = {
-                    applyPlan(planOnStop(connectedConfigs, settings.value.backgroundConnectAll))
-                },
-            ),
-        )
+        viewModelScope.launch {
+            settings.map { it.backgroundConnectAll }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    if (enabled) {
+                        runCatching { MonitorNotificationService.start(app) }
+                    } else {
+                        MonitorNotificationService.stop(app)
+                    }
+                }
+        }
+        ProcessLifecycleOwner.get().lifecycle.addObserver(lifecycleHandler)
+    }
+
+    private fun publishNextConsent() {
+        _pendingPlaintextConsent.value =
+            consentQueue.entries.firstOrNull()?.let { PendingPlaintextConsent(it.key, it.value) }
     }
 
     private fun applyPlan(plan: ConnectionPlan) {
+        (plan.dispose + plan.disconnect).forEach { consentQueue.remove(it) }
         plan.dispose.forEach { id ->
             _controllers.remove(id)?.dispose()
             connectedConfigs.remove(id)
@@ -169,10 +194,11 @@ class MonitorViewModel(private val app: Application) : AndroidViewModel(app) {
             connectedConfigs.remove(id)
         }
         plan.connect.forEach { (id, cfg) ->
-            if (requiresPlaintextConsent(cfg, settings.value.plaintextConsent)) {
-                _pendingPlaintextConsent.value = PendingPlaintextConsent(id, cfg)
+            if (requiresPlaintextConsent(cfg)) {
+                consentQueue[id] = cfg
                 return@forEach
             }
+            consentQueue.remove(id)
             ensureController(id, cfg).connect(
                 cfg.ip,
                 cfg.port,
@@ -182,28 +208,35 @@ class MonitorViewModel(private val app: Application) : AndroidViewModel(app) {
             )
             connectedConfigs[id] = cfg
         }
+        publishNextConsent()
     }
 
-    private fun ensureController(id: String, cfg: ServerConfig): MonitorController =
-        _controllers.getOrPut(id) {
+    private fun ensureController(id: String, cfg: ServerConfig): MonitorController {
+        // The cert pin is baked into the WebSocketClient at construction; a changed pin
+        // requires a fresh controller (BULGU-33).
+        val decision = decideEnsureController(
+            controllerPresent = id in _controllers,
+            existingPin = controllerPins[id],
+            newPin = cfg.trustedCertHash,
+        )
+        if (decision is EnsureControllerDecision.Replace) {
+            _controllers.remove(id)?.dispose()
+            controllerPins.remove(id)
+        }
+        return _controllers.getOrPut(id) {
+            controllerPins[id] = cfg.trustedCertHash
             val client = WebSocketClient(parser = StatusParser, trustedCertHash = cfg.trustedCertHash)
             val hist = HistoryRepository(HistoryDb.get(getApplication()).historyDao())
             MonitorController(client = client, history = hist, scope = viewModelScope, pcId = id)
                 .also { it.start() }
         }
+    }
 
     private fun repairActive(key: ConnectionKey) {
-        val active = _activeServerId.value
-        if (active == null || key.servers.none { it.id == active }) {
-            val resolved = key.activeServerId ?: key.servers.firstOrNull()?.id
-            _activeServerId.value = resolved
-            if (resolved == null) {
-                _activeStatus.value = null
-                _activeConnection.value = null
-                _lastError.value = null
-            }
-        }
-        val activeId = _activeServerId.value
+        // key.activeServerId (persisted settings) is the single source of truth; a stale
+        // _activeServerId is never preferred just because its server is still listed.
+        val activeId = resolveActiveServerId(_activeServerId.value, key)
+        _activeServerId.value = activeId
         val serverName = key.servers.find { it.id == activeId }?.name
         MonitorNotificationService.updateServerName(serverName)
         collectFromActiveController()
@@ -212,15 +245,17 @@ class MonitorViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun collectFromActiveController() {
         activeCollectJobs.forEach { it.cancel() }
         activeCollectJobs.clear()
-        _pendingCertHash.value = null
-        _insecureConnection.value = false
-        val activeId = _activeServerId.value
-        if (activeId == null) {
-            _activeStatus.value = null
-            _activeConnection.value = null
-            _lastError.value = null
-            return
-        }
+        // Reset visible state before (re)collecting so a previous PC's values never linger
+        // (BULGU-33). Same-PC emissions (e.g. a token update) re-populate from the live
+        // controller below — StateFlows emit their current value synchronously on collect —
+        // so there is no user-visible flicker for the same active PC.
+        val reset = clearedActiveUiState()
+        _activeStatus.value = reset.status
+        _activeConnection.value = reset.connection
+        _lastError.value = reset.lastError
+        _pendingCertHash.value = reset.pendingCertHash
+        _insecureConnection.value = reset.insecureConnection
+        val activeId = _activeServerId.value ?: return
         val ctrl = _controllers[activeId] ?: return
         activeCollectJobs += viewModelScope.launch {
             ctrl.status.collect {
@@ -246,15 +281,16 @@ class MonitorViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun setActiveServer(id: String) {
-        _activeServerId.value = id
+        // Settings write only: the settings flow collector reconciles via repairActive(), which
+        // trusts key.activeServerId as the single source of truth and switches the active
+        // controller / UI.
         viewModelScope.launch { settingsStore.setActiveServerId(id) }
-        val serverName = settings.value.servers.find { it.id == id }?.name
-        MonitorNotificationService.updateServerName(serverName)
-        collectFromActiveController()
     }
 
     fun addServer(server: ServerConfig) {
-        viewModelScope.launch { settingsStore.addServer(server) }
+        viewModelScope.launch {
+            settingsStore.addServer(server).onFailure { _lastError.value = AppError.AddressInvalid }
+        }
     }
 
     fun removeServer(id: String) {
@@ -265,36 +301,35 @@ class MonitorViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun connectViaQr(payload: QrPayload.Result) {
         when (val match = matchServer(settings.value.servers, payload)) {
-            is QrMatch.Existing -> setActiveServer(match.serverId)
+            is QrMatch.Existing -> {
+                // Persist the QR token and mark the server active so a re-scan of a known server
+                // (same ip:port, new token) updates the stored credential instead of being discarded.
+                // A token change alters connSignature, so planConnections disconnects/reconnects
+                // the active link with it. Both writes go to SettingsStore; the settings collector
+                // then reconciles via repairActive(), which trusts key.activeServerId as the single
+                // source of truth and switches the active controller / UI.
+                viewModelScope.launch { persistQrReconnect(settingsStore, match.serverId, payload.token) }
+                setActiveServer(match.serverId)
+            }
             is QrMatch.New -> addServer(match.config)
         }
     }
 
     fun trustCert(certHash: String) {
         val activeId = _activeServerId.value ?: return
-        viewModelScope.launch {
-            settingsStore.updateServerCertHash(activeId, certHash)
-            _pendingCertHash.value = null
-            // Reconnect with trusted cert
-            val cfg = settings.value.servers.find { it.id == activeId } ?: return@launch
-            _controllers.remove(activeId)?.dispose()
-            val trusted = cfg.copy(trustedCertHash = certHash, useTls = true)
-            val client = WebSocketClient(parser = StatusParser, trustedCertHash = trusted.trustedCertHash)
-            val hist = HistoryRepository(HistoryDb.get(getApplication()).historyDao())
-            val ctrl = MonitorController(client = client, history = hist, scope = viewModelScope, pcId = activeId)
-            ctrl.start()
-            _controllers[activeId] = ctrl
-            ctrl.connect(trusted.ip, trusted.port, trusted.token, trusted.useTls, trusted.hostname)
-            connectedConfigs[activeId] = trusted
-            collectFromActiveController()
-        }
+        _pendingCertHash.value = null
+        // Persisting the pin changes the server's connSignature, so the settings collector
+        // reconciles via applyPlan -> ensureController, which recreates the controller when
+        // the pin changed (BULGU-33). No connect logic is duplicated here.
+        viewModelScope.launch { settingsStore.updateServerCertHash(activeId, certHash) }
     }
 
     fun confirmPlaintextConsent() {
         val pending = _pendingPlaintextConsent.value ?: return
-        _pendingPlaintextConsent.value = null
+        consentQueue.remove(pending.serverId)
+        publishNextConsent()
         viewModelScope.launch {
-            settingsStore.setPlaintextConsent(true)
+            settingsStore.grantPlaintextConsent(pending.serverId)
             ensureController(pending.serverId, pending.cfg).connect(
                 pending.cfg.ip, pending.cfg.port, pending.cfg.token, pending.cfg.useTls, pending.cfg.hostname,
             )
@@ -305,7 +340,10 @@ class MonitorViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun dismissPlaintextConsent() { _pendingPlaintextConsent.value = null }
+    fun dismissPlaintextConsent() {
+        _pendingPlaintextConsent.value?.let { consentQueue.remove(it.serverId) }
+        publishNextConsent()
+    }
 
     fun dismissCertDialog() {
         _pendingCertHash.value = null
@@ -388,4 +426,22 @@ class MonitorViewModel(private val app: Application) : AndroidViewModel(app) {
             _customBackgroundBitmap.value = bitmap
         }
     }
+
+    override fun onCleared() {
+        ProcessLifecycleOwner.get().lifecycle.removeObserver(lifecycleHandler)
+        _controllers.values.forEach { it.dispose() }
+        _controllers.clear()
+        controllerPins.clear()
+        connectedConfigs.clear()
+    }
+}
+
+/**
+ * Persistence seam for a QR re-scan of an already-known server: replaces the stored token with the
+ * QR's token and marks the server active. No ViewModel/Android dependencies, so it can be covered
+ * by a plain JVM SettingsStore test (no Robolectric needed).
+ */
+suspend fun persistQrReconnect(store: SettingsStore, serverId: String, token: String) {
+    store.updateServerToken(serverId, token)
+    store.setActiveServerId(serverId)
 }

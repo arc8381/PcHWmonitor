@@ -24,8 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.Obscrum.pchwmonitor.R
 
-private val RELEASES_URL = "https://github.com/Xeakaes/PcHWmonitor/releases"
-private val GUIDE_URL = "https://xeakaes.github.io/PcHWmonitor/"
 
 @Composable
 fun ServerSetupInfoDialog(onDismiss: () -> Unit) {
@@ -63,27 +61,7 @@ fun ServerSetupInfoDialog(onDismiss: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                TextButton(
-                    onClick = {
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, RELEASES_URL.toUri()))
-                        } catch (_: ActivityNotFoundException) {
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(text = stringResource(R.string.setup_info_open_page))
-                }
                 Spacer(modifier = Modifier.height(4.dp))
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(GUIDE_URL))
-                        Toast.makeText(context, copiedMessage, Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(text = stringResource(R.string.setup_info_copy_link))
-                }
             }
         },
         confirmButton = {
