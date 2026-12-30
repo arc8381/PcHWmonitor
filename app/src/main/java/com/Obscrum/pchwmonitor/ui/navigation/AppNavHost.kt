@@ -1,5 +1,7 @@
 package com.Obscrum.pchwmonitor.ui.navigation
 
+import androidx.compose.material.icons.filled.Notifications
+import com.Obscrum.pchwmonitor.ui.alerts.AlertsScreen
 import kotlinx.coroutines.delay
 import com.Obscrum.pchwmonitor.data.ServerConfig
 import androidx.compose.runtime.rememberUpdatedState
@@ -81,6 +83,7 @@ private data class NavItem(
 
 private val items = listOf(
     NavItem("dashboard", R.string.tab_dashboard, Icons.Filled.Home),
+    NavItem("alerts", R.string.tab_alerts, Icons.Filled.Notifications),
     NavItem("settings", R.string.tab_settings, Icons.Filled.Settings),
 )
 
@@ -250,10 +253,13 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
                                     },
                                 ),
                                 connected = activeConnection == ConnectionState.CONNECTED,
-                                landscape = false,
                             )
                         }
                     }
+                }
+
+                composable("alerts") {
+                    AlertsScreen(onNeedBackground = { viewModel.setBackgroundConnectAll(true) })
                 }
 
                 composable("settings") {

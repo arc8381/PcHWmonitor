@@ -1,0 +1,74 @@
+package com.Obscrum.pchwmonitor.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.SharedPreferences
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.SystemClock
+import com.Obscrum.pchwmonitor.domain.model.SystemStatus
+
+/** Rings like an alarm when a temperature stays above the user's limit. */
+object TempAlarm {
+    private const val CHANNEL = "temp_alarm"
+    private const val HOLD_MS = 10_000L
+    private const val SNOOZE_MS = 5 * 60_000L
+
+    private class Watch(val key: String, val label: String, val defaultLimit: Int) {
+        var hotSince = 0L
+        var rangAt = 0L
+    }
+
+    private val watches = listOf(Watch("cpu", "CPU", 80), Watch("gpu", "GPU", 83))
+
+    fun prefs(context: Context): SharedPreferences = context.getSharedPreferences("alerts", Context.MODE_PRIVATE)
+
+    fun check(context: Context, status: SystemStatus?) {
+        val prefs = prefs(context)
+        val now = SystemClock.elapsedRealtime()
+        for (w in watches) {
+            val temp = if (w.key == "cpu") status?.cpu?.tempC else status?.gpu?.tempC
+            val limit = prefs.getInt("${w.key}Limit", w.defaultLimit)
+            if (!prefs.getBoolean("${w.key}On", false) || temp == null || temp < limit) {
+                w.hotSince = 0L
+                continue
+            }
+            if (w.hotSince == 0L) w.hotSince = now
+            if (now - w.hotSince >= HOLD_MS && (w.rangAt == 0L || now - w.rangAt >= SNOOZE_MS)) {
+                w.rangAt = now
+                ring(context, w.label, "${temp.toInt()}°C, limit $limit°C", w.key.hashCode())
+            }
+        }
+    }
+
+    fun ring(context: Context, label: String, text: String, id: Int) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(CHANNEL, "Temperature alarm", NotificationManager.IMPORTANCE_HIGH)
+            val audio = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+            channel.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), audio)
+            channel.enableVibration(true)
+            manager.createNotificationChannel(channel)
+        }
+        @Suppress("DEPRECATION")
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(context, CHANNEL)
+        } else {
+            Notification.Builder(context)
+                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
+        }
+        val notification = builder
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("$label is too hot")
+            .setContentText("$text. Swipe away to stop.")
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setAutoCancel(true)
+            .build()
+        // Keep ringing until the notification is opened or dismissed.
+        notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        manager.notify(id, notification)
+    }
+}

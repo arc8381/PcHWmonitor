@@ -136,14 +136,6 @@ fun ServerEditScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = hostname,
-                onValueChange = { viewModel.hostname.value = it },
-                label = { Text(text = stringResource(R.string.tunnel_url_label)) },
-                placeholder = { Text("my-tunnel.trycloudflare.com") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -57,6 +57,7 @@ class MonitorNotificationService : Service() {
 
         fun updateStatus(status: SystemStatus?) {
             _currentStatus.value = status
+            _instance?.let { TempAlarm.check(it, status) }
             _instance?.updateNotification()
         }
 

@@ -95,7 +95,6 @@ fun OneUiDashboard(
     title: String,
     connectionLabel: String,
     connected: Boolean,
-    landscape: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val latest by rememberUpdatedState(status)
@@ -116,11 +115,6 @@ fun OneUiDashboard(
     }
 
     val view = LocalView.current
-    DisposableEffect(landscape) {
-        view.keepScreenOn = landscape
-        onDispose { view.keepScreenOn = false }
-    }
-
     val prefs = LocalContext.current.getSharedPreferences("dashboard_colors", Context.MODE_PRIVATE)
     var picks by remember {
         mutableStateOf(Sections.associate { (name, def) -> name to prefs.getInt(name, def).coerceIn(0, Swatches.lastIndex) })
@@ -170,8 +164,8 @@ fun OneUiDashboard(
     val network: @Composable (Modifier) -> Unit = { m ->
         Block("Network", m, Blue) {
             Row(Modifier.fillMaxWidth()) {
-                Stat("Download", formatSpeed(net?.downloadMbPerSec), downColor, if (landscape) 16 else 32, Modifier.weight(1f))
-                Stat("Upload", formatSpeed(net?.uploadMbPerSec), upColor, if (landscape) 16 else 32, Modifier.weight(1f))
+                Stat("Download", formatSpeed(net?.downloadMbPerSec), downColor, 32, Modifier.weight(1f))
+                Stat("Upload", formatSpeed(net?.uploadMbPerSec), upColor, 32, Modifier.weight(1f))
             }
             Graph(history.net, downColor, (history.net.maxOrNull() ?: 0f).coerceAtLeast(0.1f) * 1.2f)
             Graph(history.up, upColor, (history.up.maxOrNull() ?: 0f).coerceAtLeast(0.1f) * 1.2f)
@@ -198,8 +192,8 @@ fun OneUiDashboard(
                     }
                 }
                 Row(Modifier.fillMaxWidth()) {
-                    Stat("Read", formatSpeed(d.readMbPerSec), downColor, if (landscape) 16 else 26, Modifier.weight(1f))
-                    Stat("Write", formatSpeed(d.writeMbPerSec), upColor, if (landscape) 16 else 26, Modifier.weight(1f))
+                    Stat("Read", formatSpeed(d.readMbPerSec), downColor, 26, Modifier.weight(1f))
+                    Stat("Write", formatSpeed(d.writeMbPerSec), upColor, 26, Modifier.weight(1f))
                 }
             }
         }
@@ -218,85 +212,62 @@ fun OneUiDashboard(
     }
 
     val dot = if (connected) Cool else Hot
-    if (landscape) {
-        Column(modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("● $connectionLabel", fontSize = 13.sp, color = dot)
-            }
-            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val column = Modifier.weight(1f).fillMaxHeight()
-                // Each column scrolls on its own only if a small screen can't fit it.
-                Column(column.verticalScroll(rememberScrollState())) { cpuTile(Modifier.fillMaxWidth()) }
-                Column(column.verticalScroll(rememberScrollState())) { gpuTile(Modifier.fillMaxWidth()) }
-                Column(column.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    memory(Modifier.fillMaxWidth())
-                    network(Modifier.fillMaxWidth())
-                }
-                Column(column.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    storage(Modifier.fillMaxWidth())
-                    cooling(Modifier.fillMaxWidth())
-                    processes(Modifier.fillMaxWidth())
-                }
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.padding(start = 16.dp, top = 56.dp, bottom = 16.dp)) {
+            Text(title, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+            Text("● $connectionLabel", fontSize = 15.sp, color = dot)
+        }
+        status?.error?.let { Text(it, color = Hot) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            cpuTile(Modifier.weight(1f))
+            gpuTile(Modifier.weight(1f))
+        }
+        memory(Modifier.fillMaxWidth())
+        storage(Modifier.fillMaxWidth())
+        network(Modifier.fillMaxWidth())
+        processes(Modifier.fillMaxWidth())
+        if (caseFans.isNotEmpty()) cooling(Modifier.fillMaxWidth())
+        status?.fps?.let { f ->
+            Block(f.name ?: "Frame rate", Modifier.fillMaxWidth()) {
+                Line("FPS", n(f.current, ""))
+                Line("Average", n(f.avg, ""))
+                Line("1% low", n(f.onePercentLow, ""))
             }
         }
-    } else {
-        Column(
-            modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.padding(start = 16.dp, top = 56.dp, bottom = 16.dp)) {
-                Text(title, fontSize = 40.sp, fontWeight = FontWeight.Bold)
-                Text("● $connectionLabel", fontSize = 15.sp, color = dot)
-            }
-            status?.error?.let { Text(it, color = Hot) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                cpuTile(Modifier.weight(1f))
-                gpuTile(Modifier.weight(1f))
-            }
-            memory(Modifier.fillMaxWidth())
-            storage(Modifier.fillMaxWidth())
-            network(Modifier.fillMaxWidth())
-            processes(Modifier.fillMaxWidth())
-            if (caseFans.isNotEmpty()) cooling(Modifier.fillMaxWidth())
-            status?.fps?.let { f ->
-                Block(f.name ?: "Frame rate", Modifier.fillMaxWidth()) {
-                    Line("FPS", n(f.current, ""))
-                    Line("Average", n(f.avg, ""))
-                    Line("1% low", n(f.onePercentLow, ""))
-                }
-            }
-            Block("Colors", Modifier.fillMaxWidth()) {
-                Text(
-                    if (showColors) "Hide" else "Change colors",
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.fillMaxWidth().clickable { showColors = !showColors }.padding(vertical = 10.dp),
-                )
-                if (showColors) {
-                    Sections.forEach { (name, _) ->
-                        Text(name, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 6.dp)) {
-                            Swatches.forEachIndexed { i, color ->
-                                val ring = if (picks[name] == i) MaterialTheme.colorScheme.onSurface else Color.Transparent
-                                Box(
-                                    Modifier.size(36.dp)
-                                        .border(3.dp, ring, CircleShape)
-                                        .padding(6.dp)
-                                        .background(color, CircleShape)
-                                        .clickable {
-                                            picks = picks + (name to i)
-                                            prefs.edit().putInt(name, i).apply()
-                                        },
-                                )
-                            }
+        Block("Colors", Modifier.fillMaxWidth()) {
+            Text(
+                if (showColors) "Hide" else "Change colors",
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth().clickable { showColors = !showColors }.padding(vertical = 10.dp),
+            )
+            if (showColors) {
+                Sections.forEach { (name, _) ->
+                    Text(name, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        Swatches.forEachIndexed { i, color ->
+                            val ring = if (picks[name] == i) MaterialTheme.colorScheme.onSurface else Color.Transparent
+                            Box(
+                                Modifier.size(36.dp)
+                                    .border(3.dp, ring, CircleShape)
+                                    .padding(6.dp)
+                                    .background(color, CircleShape)
+                                    .clickable {
+                                        picks = picks + (name to i)
+                                        prefs.edit().putInt(name, i).apply()
+                                    },
+                            )
                         }
                     }
                 }
             }
-            Column(Modifier.height(8.dp)) {}
         }
+        Column(Modifier.height(8.dp)) {}
     }
+
 }
 
 @Composable
