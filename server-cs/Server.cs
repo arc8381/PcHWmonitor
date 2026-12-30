@@ -11,6 +11,8 @@ using System.Text.Json;
 
 namespace PcHwMonitor;
 
+sealed record PhoneInfo(Guid Id, string Name, string Ip, string KeyHash, DateTime ConnectedSince);
+
 sealed class Server
 {
     const int Port = 8765, DiscoveryPort = 8766, IntervalMs = 500;
@@ -19,31 +21,119 @@ sealed class Server
     static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     readonly string store = Path.Combine(Dir, "phones.txt");
     readonly SemaphoreSlim asking = new(1);
+    readonly object storeLock = new();
     readonly Sensors sensors = new();
+    readonly ConcurrentDictionary<Guid, CancellationTokenSource> sessions = new();
+    readonly CancellationTokenSource shutdown = new();
+    TcpListener listener;
     X509Certificate2 cert;
     volatile byte[] latest;
-    public string Pin { get; private set; }
-    public ConcurrentDictionary<Guid, string> Phones { get; } = new();
+    volatile bool paused;
+
+    public string Pin { get; private set; } = "";
+    public string ShortPin { get; private set; } = "";
+    public bool Paused => paused;
+    public string LocalIp => GetBestLanIp();
+    public ConcurrentDictionary<Guid, PhoneInfo> Phones { get; } = new();
+    public event Action StateChanged;
 
     public void Start()
     {
         cert = LoadCertificate();
-        Pin = "sha256/" + Convert.ToBase64String(SHA256.HashData(cert.PublicKey.ExportSubjectPublicKeyInfo()));
+        var spkiHash = SHA256.HashData(cert.PublicKey.ExportSubjectPublicKeyInfo());
+        Pin = "sha256/" + Convert.ToBase64String(spkiHash);
+        ShortPin = $"{spkiHash[0]:X2}:{spkiHash[1]:X2}:\u2026:{spkiHash[^1]:X2}";
         new Thread(Sample) { IsBackground = true }.Start();
-        var listener = new TcpListener(IPAddress.Any, Port);
+        listener = new TcpListener(IPAddress.Any, Port);
         listener.Start();
-        _ = Task.Run(async () => { while (true) _ = Handle(await listener.AcceptTcpClientAsync()); });
+        _ = Task.Run(AcceptLoop);
         _ = Task.Run(Announce);
     }
 
-    public void ForgetPhones() => File.Delete(store);
+    public void Stop()
+    {
+        try { shutdown.Cancel(); } catch { }
+        try { listener?.Stop(); } catch { }
+        DisconnectAll();
+    }
+
+    public void SetPaused(bool value)
+    {
+        if (paused == value) return;
+        paused = value;
+        if (value) DisconnectAll();
+        NotifyStateChanged();
+    }
+
+    public void RemovePhone(Guid id)
+    {
+        if (Phones.TryRemove(id, out var phone))
+        {
+            if (sessions.TryRemove(id, out var cts))
+            {
+                try { cts.Cancel(); } catch { }
+            }
+            RemoveApprovedHash(phone.KeyHash);
+            NotifyStateChanged();
+        }
+    }
+
+    public void ForgetPhones()
+    {
+        lock (storeLock)
+        {
+            if (File.Exists(store)) File.Delete(store);
+        }
+        DisconnectAll();
+        NotifyStateChanged();
+    }
+
+    void DisconnectAll()
+    {
+        foreach (var pair in sessions.ToArray())
+        {
+            if (sessions.TryRemove(pair.Key, out var cts))
+            {
+                try { cts.Cancel(); } catch { }
+            }
+        }
+    }
+
+    void NotifyStateChanged()
+    {
+        try { StateChanged?.Invoke(); } catch { }
+    }
+
+    async Task AcceptLoop()
+    {
+        while (!shutdown.IsCancellationRequested)
+        {
+            TcpClient client;
+            try { client = await listener.AcceptTcpClientAsync(shutdown.Token); }
+            catch (OperationCanceledException) { break; }
+            catch (ObjectDisposedException) { break; }
+            catch { continue; }
+            if (paused)
+            {
+                client.Dispose();
+                continue;
+            }
+            _ = Handle(client);
+        }
+    }
 
     void Sample()
     {
-        while (true)
+        while (!shutdown.IsCancellationRequested)
         {
-            try { latest = JsonSerializer.SerializeToUtf8Bytes(sensors.Read(), Json); }
-            catch (Exception e) { File.WriteAllText(Path.Combine(Dir, "error.log"), e.ToString()); }
+            if (!paused)
+            {
+                try { latest = JsonSerializer.SerializeToUtf8Bytes(sensors.Read(), Json); }
+                catch (Exception e)
+                {
+                    try { File.WriteAllText(Path.Combine(Dir, "error.log"), e.ToString()); } catch { }
+                }
+            }
             Thread.Sleep(IntervalMs);
         }
     }
@@ -65,6 +155,29 @@ sealed class Server
         return X509CertificateLoader.LoadPkcs12(loaded.Export(X509ContentType.Pkcs12), null);
     }
 
+    static string GetBestLanIp()
+    {
+        string fallback = null;
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up) continue;
+            if (nic.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211)) continue;
+            var desc = nic.Description ?? "";
+            if (desc.Contains("Virtual", StringComparison.OrdinalIgnoreCase) || desc.Contains("VPN", StringComparison.OrdinalIgnoreCase)) continue;
+            var props = nic.GetIPProperties();
+            var hasGateway = props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+            foreach (var a in props.UnicastAddresses)
+            {
+                if (a.Address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(a.Address)) continue;
+                var ip = a.Address.ToString();
+                if (ip.StartsWith("169.254.")) continue;
+                if (hasGateway) return ip;
+                fallback ??= ip;
+            }
+        }
+        return fallback ?? "127.0.0.1";
+    }
+
     static bool SameNetwork(IPAddress ip) => IPAddress.IsLoopback(ip) || NetworkInterface.GetAllNetworkInterfaces()
         .SelectMany(n => n.GetIPProperties().UnicastAddresses)
         .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
@@ -80,13 +193,16 @@ sealed class Server
     async Task Handle(TcpClient client)
     {
         var id = Guid.NewGuid();
+        using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
+        sessions[id] = sessionCts;
         try
         {
             using var _ = client;
             var ip = ((IPEndPoint)client.Client.RemoteEndPoint).Address;
-            if (!SameNetwork(ip)) return;
+            if (paused || !SameNetwork(ip)) return;
             using var tls = new SslStream(client.GetStream());
-            using var limit = new CancellationTokenSource(10_000);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token);
+            limit.CancelAfter(10_000);
             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = cert }, limit.Token);
 
             var head = new StringBuilder();
@@ -109,44 +225,91 @@ sealed class Server
 
             var buffer = new byte[4096];
             var got = await ws.ReceiveAsync(buffer.AsMemory(), limit.Token);
-            var secret = JsonDocument.Parse(buffer.AsMemory(0, got.Count)).RootElement.GetProperty("token").GetString() ?? "";
-            if (!await Approve(ip.ToString(), secret))
+            using var doc = JsonDocument.Parse(buffer.AsMemory(0, got.Count));
+            var root = doc.RootElement;
+            var secret = root.TryGetProperty("token", out var tokEl) ? tokEl.GetString() ?? "" : "";
+            var deviceName = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString()?.Trim() : null;
+            var ipText = ip.ToString();
+            var keyHash = HashSecret(secret);
+            if (paused || !await Approve(ipText, secret, keyHash))
             {
-                await ws.CloseAsync(WebSocketCloseStatus.PolicyViolation, "not approved", default);
+                await ws.CloseAsync(WebSocketCloseStatus.PolicyViolation, "not approved", CancellationToken.None);
                 return;
             }
-            Phones[id] = $"{ip}   connected since {DateTime.Now:HH:mm}";
-            var name = Environment.MachineName;
-            await Send(ws, JsonSerializer.SerializeToUtf8Bytes(new { type = "welcome", intervalMs = IntervalMs, serverName = name, source = "lhm-lib", pcName = name }, Json));
-            var reading = ws.ReceiveAsync(buffer.AsMemory(), default).AsTask();
-            while (ws.State == WebSocketState.Open && !reading.IsCompleted)
+            if (paused || sessionCts.IsCancellationRequested)
             {
-                if (latest != null) await Send(ws, latest);
-                await Task.Delay(IntervalMs);
+                await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "paused", CancellationToken.None);
+                return;
+            }
+
+            var displayName = string.IsNullOrWhiteSpace(deviceName) ? ipText : deviceName;
+            Phones[id] = new PhoneInfo(id, displayName, ipText, keyHash, DateTime.Now);
+            NotifyStateChanged();
+
+            var name = Environment.MachineName;
+            await Send(ws, JsonSerializer.SerializeToUtf8Bytes(new { type = "welcome", intervalMs = IntervalMs, serverName = name, source = "lhm-lib", pcName = name }, Json), sessionCts.Token);
+            var reading = ws.ReceiveAsync(buffer.AsMemory(), sessionCts.Token).AsTask();
+            while (ws.State == WebSocketState.Open && !reading.IsCompleted && !paused && !sessionCts.IsCancellationRequested)
+            {
+                if (latest != null) await Send(ws, latest, sessionCts.Token);
+                await Task.Delay(IntervalMs, sessionCts.Token);
+            }
+            if (ws.State == WebSocketState.Open && (paused || sessionCts.IsCancellationRequested))
+            {
+                try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, paused ? "paused" : "removed", CancellationToken.None); } catch { }
             }
         }
         catch { /* a dropped phone is normal */ }
-        finally { Phones.TryRemove(id, out _); }
+        finally
+        {
+            sessions.TryRemove(id, out _);
+            if (Phones.TryRemove(id, out _)) NotifyStateChanged();
+        }
     }
 
-    static async Task Send(WebSocket ws, byte[] data)
+    static async Task Send(WebSocket ws, byte[] data, CancellationToken ct)
     {
-        using var limit = new CancellationTokenSource(5000);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(5000);
         await ws.SendAsync(data, WebSocketMessageType.Text, true, limit.Token);
     }
 
-    async Task<bool> Approve(string ip, string secret)
+    static string HashSecret(string secret) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+
+    void RemoveApprovedHash(string keyHash)
+    {
+        lock (storeLock)
+        {
+            if (!File.Exists(store)) return;
+            var remaining = File.ReadAllLines(store)
+                .Select(l => l.Trim())
+                .Where(l => l.Length > 0 && !string.Equals(l, keyHash, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (remaining.Length == 0) File.Delete(store);
+            else File.WriteAllLines(store, remaining);
+        }
+    }
+
+    async Task<bool> Approve(string ip, string secret, string key)
     {
         if (secret.Length < 32) return false;
-        var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
         await asking.WaitAsync();
         try
         {
-            if (File.Exists(store) && File.ReadAllLines(store).Contains(key)) return true;
-            var yes = MessageBox.Show($"Allow the phone at {ip}?\n\nThe phone's certificate prompt must show:\n{Pin}",
+            lock (storeLock)
+            {
+                if (File.Exists(store) && File.ReadAllLines(store).Select(l => l.Trim()).Contains(key, StringComparer.OrdinalIgnoreCase)) return true;
+            }
+            var yes = MessageBox.Show($"Allow the phone at {ip}?\n\nThe phone's certificate prompt must show:\n{Pin}\n({ShortPin})",
                 "PC HW Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2,
                 MessageBoxOptions.DefaultDesktopOnly) == DialogResult.Yes;
-            if (yes) File.AppendAllText(store, key + "\n");
+            if (yes)
+            {
+                lock (storeLock)
+                {
+                    File.AppendAllText(store, key + "\n");
+                }
+            }
             return yes;
         }
         finally { asking.Release(); }
@@ -155,19 +318,23 @@ sealed class Server
     async Task Announce()
     {
         using var udp = new UdpClient { EnableBroadcast = true };
-        while (true)
+        while (!shutdown.IsCancellationRequested)
         {
-            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up))
-            foreach (var a in nic.GetIPProperties().UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a.Address)))
+            if (!paused)
             {
-                var target = a.Address.GetAddressBytes();
-                var mask = a.IPv4Mask.GetAddressBytes();
-                for (var i = 0; i < 4; i++) target[i] |= (byte)~mask[i];
-                var packet = JsonSerializer.SerializeToUtf8Bytes(new { magic = "PCHW", name = Environment.MachineName, ip = a.Address.ToString(), port = Port, version = "2.0", tls = true });
-                try { await udp.SendAsync(packet, packet.Length, new IPEndPoint(new IPAddress(target), DiscoveryPort)); }
-                catch (SocketException) { }
+                foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up))
+                foreach (var a in nic.GetIPProperties().UnicastAddresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a.Address)))
+                {
+                    var target = a.Address.GetAddressBytes();
+                    var mask = a.IPv4Mask.GetAddressBytes();
+                    for (var i = 0; i < 4; i++) target[i] |= (byte)~mask[i];
+                    var packet = JsonSerializer.SerializeToUtf8Bytes(new { magic = "PCHW", name = Environment.MachineName, ip = a.Address.ToString(), port = Port, version = "2.0", tls = true });
+                    try { await udp.SendAsync(packet, packet.Length, new IPEndPoint(new IPAddress(target), DiscoveryPort)); }
+                    catch (SocketException) { }
+                }
             }
-            await Task.Delay(3000);
+            try { await Task.Delay(3000, shutdown.Token); }
+            catch (OperationCanceledException) { break; }
         }
     }
 }
