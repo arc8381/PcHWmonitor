@@ -59,6 +59,7 @@ fun AlertsScreen(onNeedBackground: () -> Unit) {
             },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Test alarm") }
+        OutlinedButton(onClick = { TempAlarm.stop() }, modifier = Modifier.fillMaxWidth()) { Text("Stop sound") }
     }
 }
 

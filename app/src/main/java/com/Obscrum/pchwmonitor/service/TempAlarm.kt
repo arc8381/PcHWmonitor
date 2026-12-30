@@ -6,6 +6,9 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.media.AudioAttributes
+import android.os.Looper
+import android.os.Handler
+import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.SystemClock
@@ -13,7 +16,7 @@ import com.Obscrum.pchwmonitor.domain.model.SystemStatus
 
 /** Rings like an alarm when a temperature stays above the user's limit. */
 object TempAlarm {
-    private const val CHANNEL = "temp_alarm"
+    private const val CHANNEL = "temp_alarm_2"
     private const val HOLD_MS = 10_000L
     private const val SNOOZE_MS = 5 * 60_000L
 
@@ -44,12 +47,34 @@ object TempAlarm {
         }
     }
 
+    private var player: MediaPlayer? = null
+
+    fun stop() {
+        player?.release()
+        player = null
+    }
+
+    private fun play(context: Context) {
+        stop()
+        val uri = RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        player = runCatching {
+            MediaPlayer().apply {
+                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+                setDataSource(context.applicationContext, uri)
+                isLooping = true
+                prepare()
+                start()
+            }
+        }.getOrNull()
+        Handler(Looper.getMainLooper()).postDelayed({ stop() }, 20_000L)
+    }
+
     fun ring(context: Context, label: String, text: String, id: Int) {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(CHANNEL, "Temperature alarm", NotificationManager.IMPORTANCE_HIGH)
-            val audio = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
-            channel.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), audio)
+            channel.setSound(null, null)
             channel.enableVibration(true)
             manager.createNotificationChannel(channel)
         }
@@ -58,17 +83,15 @@ object TempAlarm {
             Notification.Builder(context, CHANNEL)
         } else {
             Notification.Builder(context)
-                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
         }
         val notification = builder
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle("$label is too hot")
-            .setContentText("$text. Swipe away to stop.")
+            .setContentText("$text. Rings for 20 seconds.")
             .setCategory(Notification.CATEGORY_ALARM)
             .setAutoCancel(true)
             .build()
-        // Keep ringing until the notification is opened or dismissed.
-        notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        play(context)
         manager.notify(id, notification)
     }
 }
