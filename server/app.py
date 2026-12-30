@@ -20,7 +20,8 @@ from adapters.linux_source import LinuxSource
 from adapters.simulator import Simulator
 from adapters.system import SystemAdapter
 from discovery import start_broadcast, stop_broadcast
-from pairing import approve, is_outside_lan
+import os
+from pairing import add_client, approve, clients, is_outside_lan, same_network
 from hub import Hub
 from schema import StatusMessage, WelcomeMessage
 
@@ -200,7 +201,9 @@ def build_app(
             # app and CLI tools do not. Reject browser origins to block CSWSH.
             await ws.close(code=1008)
             return
-        if ws.client and is_outside_lan(ws.client.host):
+        if ws.client and (is_outside_lan(ws.client.host) or not same_network(ws.client.host)
+                         # a tunnel arrives from loopback; refuse it on Windows
+                         or (os.name == "nt" and ws.headers.get("cf-connecting-ip"))):
             await ws.close(code=1008)
             return
         # Reserve the attempt before authenticating so the cap trips before
@@ -226,6 +229,7 @@ def build_app(
         _refund_attempt(client_ip, stamp)
         await ws.send_text(app.state.welcome.model_dump_json())
         hub.register(ws)
+        add_client(id(ws), ws.client.host if ws.client else "?")
         logger.info("client connected (%d total)", hub.client_count)
         try:
             while True:
@@ -237,6 +241,7 @@ def build_app(
             pass
         finally:
             hub.unregister(ws)
+            clients.pop(id(ws), None)
             logger.info("client disconnected (%d total)", hub.client_count)
 
     return app

@@ -1,5 +1,8 @@
 package com.Obscrum.pchwmonitor.ui.dashboard
 
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
 import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
@@ -157,28 +160,15 @@ fun OneUiDashboard(
         )
     }
     val memory: @Composable (Modifier) -> Unit = { m ->
-        Block("Memory", m) {
+        Block("RAM", m, memoryColor) {
             Big(n(ram?.usagePct, "%"), memoryColor, 46)
             Line("Used", "${n(ram?.usedGb?.let { kotlin.math.round(it) }, "")} of ${n(ram?.totalGb?.let { kotlin.math.round(it) }, " GB")}")
             Line("Speed", n(ram?.clockMhz, " MT/s"))
             Graph(history.ram, memoryColor, 100f)
-            val vramUsed = gpu?.vramUsedMb
-            val vramTotal = gpu?.vramTotalMb
-            val share = if (vramUsed != null && vramTotal != null && vramTotal > 0f) {
-                (vramUsed / vramTotal).coerceIn(0f, 1f)
-            } else {
-                null
-            }
-            Line("VRAM ${vram(vramUsed, vramTotal)}", if (share == null) "--" else "${(share * 100).toInt()}%")
-            if (share != null) {
-                Box(Modifier.fillMaxWidth().height(8.dp).background(Color.Gray.copy(alpha = 0.25f), RoundedCornerShape(4.dp))) {
-                    Box(Modifier.fillMaxWidth(share).height(8.dp).background(memoryColor, RoundedCornerShape(4.dp)))
-                }
-            }
         }
     }
     val network: @Composable (Modifier) -> Unit = { m ->
-        Block("Network", m) {
+        Block("Network", m, Blue) {
             Row(Modifier.fillMaxWidth()) {
                 Stat("Download", formatSpeed(net?.downloadMbPerSec), downColor, if (landscape) 16 else 32, Modifier.weight(1f))
                 Stat("Upload", formatSpeed(net?.uploadMbPerSec), upColor, if (landscape) 16 else 32, Modifier.weight(1f))
@@ -188,7 +178,7 @@ fun OneUiDashboard(
         }
     }
     val storage: @Composable (Modifier) -> Unit = { m ->
-        Block("Storage", m) {
+        Block("Storage", m, Warm) {
             Big(n(disk?.usagePct, "%"), Warm, 46)
             Line("Space used", "all disks")
             disk?.drives.orEmpty().forEach { d ->
@@ -310,10 +300,26 @@ fun OneUiDashboard(
 }
 
 @Composable
-private fun Block(title: String, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+private fun Block(
+    title: String,
+    modifier: Modifier,
+    fill: Color? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    // A solid card keeps its hue, darkened so bright graphs and white text stay readable.
+    val scheme = MaterialTheme.colorScheme
+    val solid = fill?.let { lerp(it, Color.Black, 0.62f) }
+    MaterialTheme(
+        colorScheme = if (solid == null) scheme else scheme.copy(
+            onSurface = Color.White,
+            onSurfaceVariant = Color.White.copy(alpha = 0.75f),
+        ),
+        typography = MaterialTheme.typography,
+    ) {
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
     Column(
         modifier
-            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(22.dp))
+            .background(solid ?: MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(22.dp))
             .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
             .padding(16.dp),
     ) {
@@ -323,6 +329,8 @@ private fun Block(title: String, modifier: Modifier, content: @Composable Column
             modifier = Modifier.padding(bottom = 6.dp),
         )
         content()
+    }
+    }
     }
 }
 
@@ -337,7 +345,7 @@ private fun TempTile(
     accent: Color,
     loads: List<Float> = emptyList(),
 ) {
-    Block(title, modifier) {
+    Block(title, modifier, accent) {
         Ring((usage ?: 0f) / 100f, accent) {
             Big(n(usage, "%"), MaterialTheme.colorScheme.onSurface, 34)
             Text("USAGE", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

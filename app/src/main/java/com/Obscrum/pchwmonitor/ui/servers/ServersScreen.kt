@@ -44,8 +44,6 @@ import com.Obscrum.pchwmonitor.data.network.ConnectionState
 import com.Obscrum.pchwmonitor.ui.components.ConnectionBar
 import com.Obscrum.pchwmonitor.ui.components.EmptyStateCta
 import com.Obscrum.pchwmonitor.util.QrPayload
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,12 +65,6 @@ fun ServersScreen(
     val activeServer = servers.find { it.id == activeServerId }
     val qrPrompt = stringResource(R.string.servers_qr_action)
     val defaultServerName = stringResource(R.string.default_server_name)
-
-    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        result.contents?.let { text ->
-            QrPayload.parse(text)?.let { payload -> onQrPayload(payload) }
-        }
-    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(

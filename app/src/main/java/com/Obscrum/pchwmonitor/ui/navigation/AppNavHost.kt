@@ -216,7 +216,13 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
                                     val known = same.firstOrNull { it.useTls == first.tls }
                                     // Drop an old unencrypted entry for this PC.
                                     if (known == null && first.tls) same.forEach { viewModel.removeServer(it.id) }
-                                    val config = known ?: ServerConfig(
+                                    // Same PC on a new IP: keep its secret and pinned certificate.
+                                    val moved = servers.firstOrNull { it.name == first.name && it.useTls && first.tls }
+                                    val config = known ?: moved?.copy(
+                                        id = java.util.UUID.randomUUID().toString(),
+                                        ip = first.ip,
+                                        port = first.port,
+                                    )?.also { viewModel.removeServer(moved.id) } ?: ServerConfig(
                                         id = java.util.UUID.randomUUID().toString(),
                                         name = first.name,
                                         ip = first.ip,

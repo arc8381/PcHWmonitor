@@ -37,8 +37,6 @@ import com.Obscrum.pchwmonitor.data.IssueCode
 import com.Obscrum.pchwmonitor.data.IssueSeverity
 import com.Obscrum.pchwmonitor.data.ServerField
 import com.Obscrum.pchwmonitor.util.QrPayload
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,17 +64,6 @@ fun ServerEditScreen(
     val defaultServerName = stringResource(R.string.default_server_name)
     val unknownDevice = stringResource(R.string.unknown_device)
     val qrPrompt = stringResource(R.string.qr_scan)
-
-    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        result.contents?.let { text ->
-            QrPayload.parse(text)?.let { payload ->
-                viewModel.ip.value = payload.ip
-                viewModel.port.value = payload.port.toString()
-                viewModel.token.value = payload.token
-                viewModel.hostname.value = payload.hostname ?: ""
-            }
-        }
-    }
 
     Column(modifier = modifier.fillMaxSize()) {
         TopAppBar(

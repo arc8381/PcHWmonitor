@@ -1,4 +1,5 @@
 import asyncio
+import pairing
 import logging
 import sys
 import threading
@@ -358,28 +359,25 @@ def _run_tray(stop_event: threading.Event, token: str | None, port: int, tunnel:
             f"Auto-start named tunnel {'enabled' if enabled else 'disabled'}.", "PC HW Monitor"
         )
 
+    def _show_phones(icon, item):
+        def show():
+            import ctypes
+            text = "\n".join(pairing.clients.values()) or "No phone is connected."
+            ctypes.windll.user32.MessageBoxW(None, text, "Connected phones", 0x40040)
+
+        threading.Thread(target=show, daemon=True).start()
+
+    def _toggle_startup(icon, item):
+        pairing.set_autostart(not pairing.autostart_enabled())
+
     menu = pystray.Menu(
         pystray.MenuItem("Copy connection info", _copy_payload),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Info", _show_info),
         pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Connected phones", _show_phones),
         pystray.MenuItem(
-            _tunnel_status_text,
-            pystray.Menu(
-                pystray.MenuItem("Start Quick Tunnel", _start_quick_tunnel),
-                pystray.MenuItem("Start Named Tunnel...", _start_named_tunnel),
-                pystray.MenuItem("Stop Tunnel", _stop_tunnel),
-                pystray.Menu.SEPARATOR,
-                pystray.MenuItem("Copy Tunnel URL", _copy_tunnel_url),
-                pystray.MenuItem("Show Tunnel URL", _show_tunnel_url),
-                pystray.Menu.SEPARATOR,
-                pystray.MenuItem("Cloudflare Login", _cloudflare_login),
-                pystray.MenuItem(
-                    "Auto-start named tunnel",
-                    _toggle_auto_start,
-                    checked=lambda item: tunnel.get_config().auto_start,
-                ),
-            ),
+            "Start with Windows", _toggle_startup, checked=lambda item: pairing.autostart_enabled()
         ),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Exit", _show_exit),

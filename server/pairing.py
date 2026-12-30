@@ -3,9 +3,16 @@ import asyncio
 import hashlib
 import ipaddress
 import os
+import socket
+import subprocess
+import sys
+import time
 from pathlib import Path
 
+import psutil
+
 _STORE = Path(os.environ.get("APPDATA", Path.home())) / "PcHwMonitor" / "phones.txt"
+_TASK = "PcHwMonitor"
 _denied: set[str] = set()
 _lock = asyncio.Lock()
 PIN = ""  # certificate fingerprint, set at startup so the user can compare it
@@ -50,3 +57,45 @@ def is_outside_lan(ip: str) -> bool:
         return ipaddress.ip_address(ip).is_global
     except ValueError:
         return False
+
+
+clients: dict[int, str] = {}  # live connections, id -> "ip since HH:MM"
+
+
+def add_client(key: int, ip: str) -> None:
+    clients[key] = f"{ip}   since {time.strftime('%H:%M')}"
+
+
+def same_network(ip: str) -> bool:
+    """True when the peer is on a subnet one of this PC's adapters is on."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return True  # not an IP (test clients)
+    if addr.is_loopback:
+        return True
+    for nic in psutil.net_if_addrs().values():
+        for a in nic:
+            if a.family == socket.AF_INET and a.netmask:
+                if addr in ipaddress.ip_network(f"{a.address}/{a.netmask}", strict=False):
+                    return True
+    return False
+
+
+def autostart_enabled() -> bool:
+    return _schtasks("/query", "/tn", _TASK)
+
+
+def set_autostart(on: bool) -> bool:
+    """A logon task with highest rights starts the sensors without a UAC prompt."""
+    if on:
+        return _schtasks("/create", "/f", "/tn", _TASK, "/sc", "onlogon", "/rl", "highest",
+                         "/tr", f'"{sys.executable}"')
+    return _schtasks("/delete", "/f", "/tn", _TASK)
+
+
+def _schtasks(*args: str) -> bool:
+    if os.name != "nt":
+        return False
+    return subprocess.run(["schtasks", *args], capture_output=True,
+                          creationflags=subprocess.CREATE_NO_WINDOW).returncode == 0
