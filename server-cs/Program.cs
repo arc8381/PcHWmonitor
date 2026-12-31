@@ -50,7 +50,7 @@ static class Theme
 static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         using var once = new Mutex(true, "PcHwMonitorServer", out var first);
         if (!first) return;
@@ -134,7 +134,7 @@ static class Program
         void SetStartup(bool enable)
         {
             var ok = enable
-                ? Task("/create", "/f", "/sc", "onlogon", "/rl", "highest", "/tr", $"\"{Environment.ProcessPath}\"")
+                ? Task("/create", "/f", "/sc", "onlogon", "/rl", "highest", "/tr", $"\"{Environment.ProcessPath}\" --tray")
                 : Task("/delete", "/f");
             startupEnabled = ok ? enable : Task("/query");
             SyncMenu();
@@ -193,11 +193,13 @@ static class Program
             catch { }
         };
 
-        tray.DoubleClick += (_, _) => ShowWindow();
+        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowWindow(); };
 
         SyncMenu();
         // Ensure handle is created so background StateChanged marshaling works even before opening.
         _ = window.Handle;
+        // Started by hand: show the window. Started with Windows: stay by the clock.
+        if (!args.Contains("--tray")) ShowWindow();
         Application.Run();
         server.Stop();
         appIcon.Dispose();
@@ -248,9 +250,9 @@ sealed class MainForm : Form
     bool dragging;
     Point dragStart;
 
-    const int WindowWidth = 500;
-    const int OuterPad = 20;
-    const int CardGap = 14;
+    const int WindowWidth = 360;
+    const int OuterPad = 14;
+    const int CardGap = 10;
     const int TitleHeight = 46;
 
     [DllImport("dwmapi.dll")]
@@ -271,12 +273,12 @@ sealed class MainForm : Form
         DoubleBuffered = true;
         AutoScaleMode = AutoScaleMode.None;
         Size = new Size(WindowWidth, 430);
-        MinimumSize = new Size(WindowWidth, 380);
+        MinimumSize = new Size(WindowWidth, 300);
 
         var titleBar = new Panel
         {
             Dock = DockStyle.Top,
-            Height = TitleHeight,
+            Size = new Size(WindowWidth, TitleHeight),
             BackColor = Theme.WindowBg,
             Padding = new Padding(OuterPad, 0, 12, 0),
         };
@@ -350,6 +352,16 @@ sealed class MainForm : Form
 
         RefreshUi();
         ApplyRoundedRegion();
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var p = base.CreateParams;
+            p.Style |= 0x00020000 | 0x00080000; // WS_MINIMIZEBOX | WS_SYSMENU
+            return p;
+        }
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -664,8 +676,8 @@ sealed class SettingsCard : CardPanel
             ForeColor = Theme.TextPrimary,
             BackColor = Theme.CardBg,
             Cursor = Cursors.Hand,
-            Size = new Size(180, 26),
-            Location = new Point(Width - 202, 65),
+            Size = new Size(150, 26),
+            Location = new Point(Width - 172, 65),
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
         };
         pinLabel.Click += (_, _) => onCopyPin();
