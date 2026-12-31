@@ -1,5 +1,6 @@
 package com.Obscrum.pchwmonitor.ui.settings
 
+import com.Obscrum.pchwmonitor.ui.look.LookSettings
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Canvas
@@ -275,58 +276,8 @@ fun SettingsScreen(
         }
         Spacer(modifier = Modifier.height(20.dp))
 
-        Text(
-            text = labelChartWindow,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        listOf(
-            30 to labelChartWindow30s,
-            60 to labelChartWindow60s,
-            300 to labelChartWindow300s,
-        ).forEach { (seconds, label) ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(
-                    selected = settings.chartWindowSeconds == seconds,
-                    onClick = { onChartWindowChange(seconds) },
-                )
-                Text(text = label, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        Spacer(modifier = Modifier.height(20.dp))
+        LookSettings()
 
-        Text(
-            text = labelLanguage,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        var expanded by remember { mutableStateOf(false) }
-        ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-            OutlinedTextField(
-                value = languages.firstOrNull { it.first == settings.language }?.second ?: labelLanguageSystem,
-                onValueChange = {},
-                readOnly = true,
-                label = { Text(labelLanguage) },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
-            )
-            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                languages.forEach { (code, label) ->
-                    DropdownMenuItem(
-                        text = { Text(label) },
-                        onClick = {
-                            onLanguageChange(code)
-                            expanded = false
-                        },
-                    )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Custom Background Section
         Text(
             text = labelCustomBackground,
             style = MaterialTheme.typography.titleMedium,
@@ -358,26 +309,6 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         // Glassmorphism toggle — always visible, independent of custom background
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = labelCustomBackgroundBlur,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
-            Switch(
-                checked = glassmorphism,
-                onCheckedChange = { onGlassmorphismToggle(it) },
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = labelCustomBackgroundBlurDescription,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Spacer(modifier = Modifier.height(12.dp))
 
         // Pick image button
@@ -404,15 +335,5 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(16.dp))
         Spacer(modifier = Modifier.height(8.dp))
         Spacer(modifier = Modifier.height(32.dp))
-        Text(
-            text = "PC HW Monitor v${BuildConfig.VERSION_NAME}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .fillMaxWidth()
-                .combinedClickable(onClick = {}, onLongClick = { clipboard.setText(AnnotatedString(BuildConfig.VERSION_NAME)) })
-                .padding(bottom = 8.dp),
-            textAlign = TextAlign.Center,
-        )
     }
 }

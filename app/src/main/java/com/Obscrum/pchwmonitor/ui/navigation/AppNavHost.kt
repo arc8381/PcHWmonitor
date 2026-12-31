@@ -1,5 +1,8 @@
 package com.Obscrum.pchwmonitor.ui.navigation
 
+import com.Obscrum.pchwmonitor.ui.look.Look
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.filled.Notifications
 import com.Obscrum.pchwmonitor.ui.alerts.AlertsScreen
 import kotlinx.coroutines.delay
@@ -121,8 +124,9 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            shadowElevation = 8.dp,
+                            color = if (Look.glass) Color.Gray.copy(alpha = 0.32f) else MaterialTheme.colorScheme.surfaceContainer,
+                            border = if (Look.glass) BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)) else null,
+                            shadowElevation = if (Look.glass) 0.dp else 8.dp,
                         ) {
                             Row(
                                 modifier = Modifier.padding(6.dp),
@@ -161,7 +165,7 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
             NavHost(
                 navController = navController,
                 startDestination = "dashboard",
-                modifier = Modifier.padding(innerPadding),
+                modifier = Modifier.padding(if (Look.glass && navController.currentBackStackEntryAsState().value?.destination?.route == "dashboard") PaddingValues(top = innerPadding.calculateTopPadding()) else innerPadding),
             ) {
                 composable("dashboard") {
                     var editMode by rememberSaveable { mutableStateOf(false) }
