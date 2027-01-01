@@ -2,6 +2,9 @@ package com.Obscrum.pchwmonitor.ui.alerts
 
 import android.Manifest
 import android.os.Build
+import android.net.Uri
+import android.media.RingtoneManager
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -47,8 +50,9 @@ fun AlertsScreen(onNeedBackground: () -> Unit) {
         Text("Alerts", fontSize = 40.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 40.dp, start = 16.dp))
         LimitCard("cpu", "CPU", 80, enable)
         LimitCard("gpu", "GPU", 83, enable)
+        SoundCard()
         Text(
-            "Rings after 10 seconds above the limit, then waits 5 minutes. A permanent notification keeps " +
+            "A permanent notification keeps " +
                 "watching in the background. Swiping the app out of recent apps can stop it.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -95,5 +99,62 @@ private fun LimitCard(key: String, label: String, default: Int, onEnable: () -> 
             Text("$limit°C", fontSize = 40.sp, fontWeight = FontWeight.Bold)
             FilledTonalButton(onClick = { move(1) }) { Text("+", fontSize = 22.sp) }
         }
+    }
+}
+
+@Composable
+private fun SoundCard() {
+    val context = LocalContext.current
+    val prefs = TempAlarm.prefs(context)
+    var sound by remember { mutableStateOf(prefs.getString("sound", null)) }
+    var vibrate by remember { mutableStateOf(prefs.getBoolean("vibrate", true)) }
+    var hold by remember { mutableStateOf(prefs.getInt("hold", 10)) }
+    var snooze by remember { mutableStateOf(prefs.getInt("snooze", 5)) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        @Suppress("DEPRECATION")
+        val uri = result.data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+        if (uri != null) {
+            sound = uri.toString()
+            prefs.edit().putString("sound", sound).apply()
+        }
+    }
+    val soundName = sound?.let { RingtoneManager.getRingtone(context, Uri.parse(it))?.getTitle(context) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(22.dp))
+            .padding(16.dp),
+    ) {
+        OutlinedButton(
+            onClick = {
+                picker.launch(
+                    Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+                        .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                        .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false),
+                )
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Alarm sound: ${soundName ?: "System alarm"}") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Vibrate", modifier = Modifier.weight(1f))
+            Switch(checked = vibrate, onCheckedChange = {
+                vibrate = it
+                prefs.edit().putBoolean("vibrate", it).apply()
+            })
+        }
+        OutlinedButton(
+            onClick = {
+                hold = if (hold >= 30) 5 else if (hold == 5) 10 else 30
+                prefs.edit().putInt("hold", hold).apply()
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Must stay hot for: $hold seconds") }
+        OutlinedButton(
+            onClick = {
+                snooze = if (snooze >= 15) 1 else if (snooze == 1) 5 else 15
+                prefs.edit().putInt("snooze", snooze).apply()
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Snooze: $snooze minutes") }
     }
 }

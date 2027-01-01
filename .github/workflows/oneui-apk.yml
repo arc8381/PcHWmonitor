@@ -15,8 +15,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -29,21 +29,25 @@ jobs:
           printf 'storeFile=release.jks\nstorePassword=changeit\nkeyAlias=k\nkeyPassword=changeit\n' > key.properties
       - run: chmod +x gradlew && ./gradlew :app:assembleRelease --no-daemon
       - name: App unit tests (report only)
+        id: tests
         continue-on-error: true
         run: ./gradlew :app:testDebugUnitTest --no-daemon
-      - uses: actions/upload-artifact@v4
+      - name: List failed tests
+        if: steps.tests.outcome == 'failure'
+        run: grep -h -B1 '<failure' app/build/test-results/testDebugUnitTest/*.xml || true
+      - uses: actions/upload-artifact@v6
         with:
           name: PcHwMonitor-oneui
           path: app/build/outputs/apk/release/*.apk
   server-cs:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
       - run: dotnet publish server-cs -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: PcHwMonitor-cs
           path: out/*

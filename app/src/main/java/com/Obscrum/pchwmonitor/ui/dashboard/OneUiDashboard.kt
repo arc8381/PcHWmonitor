@@ -1,7 +1,6 @@
 package com.Obscrum.pchwmonitor.ui.dashboard
 
 import com.Obscrum.pchwmonitor.ui.look.Look
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.LocalContentColor
@@ -250,12 +249,12 @@ private fun Block(
 ) {
     // A solid card keeps its hue, darkened so bright graphs and white text stay readable.
     val scheme = MaterialTheme.colorScheme
-    val solid = fill
-    val ink = fill?.let { if (it.luminance() > 0.3f) Color.Black else Color.White }
+    val solid: Color? = null
+    val ink = fill
     MaterialTheme(
         colorScheme = if (solid == null) scheme else scheme.copy(
-            onSurface = ink ?: Color.White,
-            onSurfaceVariant = (ink ?: Color.White).copy(alpha = 0.8f),
+            onSurface = Color.White,
+            onSurfaceVariant = Color.White,
         ),
         typography = MaterialTheme.typography,
     ) {
@@ -326,7 +325,7 @@ private fun Line(label: String, value: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, color = LocalInk.current ?: Color.Unspecified)
     }
 }
 

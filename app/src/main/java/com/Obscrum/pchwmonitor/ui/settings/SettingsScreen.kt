@@ -278,57 +278,6 @@ fun SettingsScreen(
 
         LookSettings()
 
-        Text(
-            text = labelCustomBackground,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = labelCustomBackgroundDescription,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Enable toggle
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = labelCustomBackgroundEnable,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
-            Switch(
-                checked = customBackgroundEnabled,
-                onCheckedChange = { onCustomBackgroundToggle(it) },
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Glassmorphism toggle — always visible, independent of custom background
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Pick image button
-        OutlinedButton(
-            onClick = { imagePicker.launch("image/*") },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(labelCustomBackgroundPick)
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Remove background button (if image is set)
-        if (customBackgroundUri != null) {
-            OutlinedButton(
-                onClick = { onCustomBackgroundRemove() },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(labelCustomBackgroundRemove)
-            }
-        }
         Spacer(modifier = Modifier.height(32.dp))
 
         Spacer(modifier = Modifier.height(8.dp))

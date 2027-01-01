@@ -169,7 +169,7 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
             ) {
                 composable("dashboard") {
                     var editMode by rememberSaveable { mutableStateOf(false) }
-                    val customBackgroundBitmap by viewModel.customBackgroundBitmap.collectAsState()
+                    val customBackgroundBitmap: androidx.compose.ui.graphics.ImageBitmap? = null
                     val glassmorphism by viewModel.glassmorphism.collectAsState()
                     val activeStatus by viewModel.activeStatus.collectAsState()
                     val activeConnection by viewModel.activeConnection.collectAsState()

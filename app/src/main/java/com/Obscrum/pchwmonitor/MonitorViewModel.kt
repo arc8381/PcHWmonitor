@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.viewModelScope
+import com.Obscrum.pchwmonitor.data.local.HistoryStore
 import com.Obscrum.pchwmonitor.data.AppSettings
 import com.Obscrum.pchwmonitor.data.AppError
 import com.Obscrum.pchwmonitor.data.clearedActiveUiState
@@ -226,7 +227,11 @@ class MonitorViewModel(private val app: Application) : AndroidViewModel(app) {
         return _controllers.getOrPut(id) {
             controllerPins[id] = cfg.trustedCertHash
             val client = WebSocketClient(parser = StatusParser, trustedCertHash = cfg.trustedCertHash)
-            val hist = HistoryRepository(HistoryDb.get(getApplication()).historyDao())
+            // No History screen, so nothing is written to storage.
+            val hist = object : HistoryStore {
+                override suspend fun record(status: SystemStatus, pcId: String) = Unit
+                override suspend fun history(start: Long, pcId: String) = emptyList<HistorySample>()
+            }
             MonitorController(client = client, history = hist, scope = viewModelScope, pcId = id)
                 .also { it.start() }
         }

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,7 +82,7 @@ fun LookSettings() {
             Text("Glass navigation bar", modifier = Modifier.weight(1f))
             Switch(checked = Look.glass, onCheckedChange = { Look.useGlass(context, it) })
         }
-        Text("Card colors", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("Graph, bar and value colors", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             Look.cards.forEach { card ->
                 TextButton(onClick = { editing = card }) {
@@ -106,18 +105,6 @@ fun LookSettings() {
                             .clickable { Look.setColor(context, editing, color) },
                     )
                 }
-            }
-        }
-        Text("Custom $editing color")
-        val current = Look.color(editing) ?: Color(0xFF3366CC)
-        listOf("R" to current.red, "G" to current.green, "B" to current.blue).forEachIndexed { i, (name, value) ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("$name ${(value * 255).toInt()}", modifier = Modifier.padding(end = 12.dp))
-                Slider(value = value, onValueChange = { v ->
-                    val next = floatArrayOf(current.red, current.green, current.blue)
-                    next[i] = v
-                    Look.setColor(context, editing, Color(next[0], next[1], next[2]))
-                })
             }
         }
         TextButton(onClick = { Look.setColor(context, editing, null) }) { Text("Use default for $editing") }

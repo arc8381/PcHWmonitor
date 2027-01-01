@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.media.AudioAttributes
+import android.os.Vibrator
+import android.net.Uri
 import android.os.Looper
 import android.os.Handler
 import android.media.MediaPlayer
@@ -17,8 +19,6 @@ import com.Obscrum.pchwmonitor.domain.model.SystemStatus
 /** Rings like an alarm when a temperature stays above the user's limit. */
 object TempAlarm {
     private const val CHANNEL = "temp_alarm_2"
-    private const val HOLD_MS = 10_000L
-    private const val SNOOZE_MS = 5 * 60_000L
 
     private class Watch(val key: String, val label: String, val defaultLimit: Int) {
         var hotSince = 0L
@@ -26,6 +26,8 @@ object TempAlarm {
     }
 
     private val watches = listOf(Watch("cpu", "CPU", 80), Watch("gpu", "GPU", 83))
+
+    private var vibrator: Vibrator? = null
 
     fun prefs(context: Context): SharedPreferences = context.getSharedPreferences("alerts", Context.MODE_PRIVATE)
 
@@ -40,7 +42,7 @@ object TempAlarm {
                 continue
             }
             if (w.hotSince == 0L) w.hotSince = now
-            if (now - w.hotSince >= HOLD_MS && (w.rangAt == 0L || now - w.rangAt >= SNOOZE_MS)) {
+            if (now - w.hotSince >= prefs.getInt("hold", 10) * 1000L && (w.rangAt == 0L || now - w.rangAt >= prefs.getInt("snooze", 5) * 60_000L)) {
                 w.rangAt = now
                 ring(context, w.label, "${temp.toInt()}°C, limit $limit°C", w.key.hashCode())
             }
@@ -52,11 +54,20 @@ object TempAlarm {
     fun stop() {
         player?.release()
         player = null
+        vibrator?.cancel()
     }
 
     private fun play(context: Context) {
         stop()
-        val uri = RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM)
+        if (prefs(context).getBoolean("vibrate", true)) {
+            @Suppress("DEPRECATION")
+            val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            vibrator = v
+            @Suppress("DEPRECATION")
+            v.vibrate(longArrayOf(0, 600, 400), 0, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+        }
+        val uri = prefs(context).getString("sound", null)?.let(Uri::parse)
+            ?: RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
         player = runCatching {
             MediaPlayer().apply {

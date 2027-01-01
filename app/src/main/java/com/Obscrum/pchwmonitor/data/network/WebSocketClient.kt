@@ -129,7 +129,7 @@ class WebSocketClient(
         override fun onOpen(webSocket: WebSocket, response: Response) {
             if (!active) return
             _connectionState.value = ConnectionState.CONNECTED
-            session.token.orEmpty().let { token ->
+            session.token?.takeIf { it.isNotBlank() }?.let { token ->
                 val escaped = token.replace("\\", "\\\\").replace("\"", "\\\"")
                 webSocket.send("""{"type":"auth","token":"$escaped"}""")
             }

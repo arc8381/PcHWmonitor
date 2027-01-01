@@ -49,7 +49,7 @@ class MonitorController(
                             val firstRecord = lastRecordedAt == Long.MIN_VALUE
                             if (firstRecord || now - lastRecordedAt >= recordIntervalMs) {
                                 try {
-                                    Unit // no History screen, so nothing is stored
+                                    history.record(message.status, pcId)
                                     lastRecordedAt = now
                                 } catch (e: Exception) {
                                     _lastError.value = AppError.HistoryWriteFailed
