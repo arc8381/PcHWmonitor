@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.sp
 import com.Obscrum.pchwmonitor.service.TempAlarm
 
 @Composable
-fun AlertsScreen(onNeedBackground: () -> Unit) {
+fun AlertsScreen(onNeedBackground: () -> Unit, onNoAlarms: () -> Unit = {}) {
     val context = LocalContext.current
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val enable = {
@@ -48,8 +48,8 @@ fun AlertsScreen(onNeedBackground: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Alerts", fontSize = 40.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 40.dp, start = 16.dp))
-        LimitCard("cpu", "CPU", 80, enable)
-        LimitCard("gpu", "GPU", 83, enable)
+        LimitCard("cpu", "CPU", 80, enable, onNoAlarms)
+        LimitCard("gpu", "GPU", 83, enable, onNoAlarms)
         SoundCard()
         Text(
             "A permanent notification keeps " +
@@ -68,7 +68,7 @@ fun AlertsScreen(onNeedBackground: () -> Unit) {
 }
 
 @Composable
-private fun LimitCard(key: String, label: String, default: Int, onEnable: () -> Unit) {
+private fun LimitCard(key: String, label: String, default: Int, onEnable: () -> Unit, onNoAlarms: () -> Unit) {
     val prefs = TempAlarm.prefs(LocalContext.current)
     var on by remember { mutableStateOf(prefs.getBoolean("${key}On", false)) }
     var limit by remember { mutableStateOf(prefs.getInt("${key}Limit", default)) }
@@ -87,7 +87,11 @@ private fun LimitCard(key: String, label: String, default: Int, onEnable: () -> 
             Switch(checked = on, onCheckedChange = {
                 on = it
                 prefs.edit().putBoolean("${key}On", it).apply()
-                if (it) onEnable()
+                if (it) {
+                    onEnable()
+                } else if (!prefs.getBoolean("cpuOn", false) && !prefs.getBoolean("gpuOn", false)) {
+                    onNoAlarms()
+                }
             })
         }
         Row(

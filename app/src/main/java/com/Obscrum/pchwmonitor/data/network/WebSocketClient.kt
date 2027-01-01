@@ -133,6 +133,7 @@ class WebSocketClient(
                 val escaped = token.replace("\\", "\\\\").replace("\"", "\\\"")
                 webSocket.send("""{"type":"auth","token":"$escaped"}""")
             }
+            Presence.opened(webSocket)
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {

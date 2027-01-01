@@ -249,9 +249,42 @@ sealed class Server
             var name = Environment.MachineName;
             await Send(ws, JsonSerializer.SerializeToUtf8Bytes(new { type = "welcome", intervalMs = IntervalMs, serverName = name, source = "lhm-lib", pcName = name }, Json), sessionCts.Token);
             var reading = ws.ReceiveAsync(buffer.AsMemory(), sessionCts.Token).AsTask();
-            while (ws.State == WebSocketState.Open && !reading.IsCompleted && !paused && !sessionCts.IsCancellationRequested)
+            // A hidden phone gets nothing unless a temperature reaches one of its limits.
+            bool hidden = false, wasOver = false;
+            double? cpuLimit = null, gpuLimit = null;
+            var lastSent = DateTime.MinValue;
+            while (ws.State == WebSocketState.Open && !paused && !sessionCts.IsCancellationRequested)
             {
-                if (latest != null) await Send(ws, latest, sessionCts.Token);
+                if (reading.IsCompleted)
+                {
+                    var message = await reading;
+                    if (message.MessageType == WebSocketMessageType.Close) break;
+                    try
+                    {
+                        using var watch = JsonDocument.Parse(buffer.AsMemory(0, message.Count));
+                        var w = watch.RootElement;
+                        if (w.GetProperty("type").GetString() == "watch")
+                        {
+                            hidden = w.GetProperty("hidden").GetBoolean();
+                            cpuLimit = Number(w, "cpu");
+                            gpuLimit = Number(w, "gpu");
+                        }
+                    }
+                    catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { }
+                    reading = ws.ReceiveAsync(buffer.AsMemory(), sessionCts.Token).AsTask();
+                }
+                var data = latest;
+                if (data != null)
+                {
+                    var over = hidden && (Hot(data, "cpu", cpuLimit) || Hot(data, "gpu", gpuLimit));
+                    // One more reading after cooling down lets the phone reset its timer.
+                    if (!hidden || (over || wasOver) && DateTime.UtcNow - lastSent >= TimeSpan.FromSeconds(2))
+                    {
+                        await Send(ws, data, sessionCts.Token);
+                        lastSent = DateTime.UtcNow;
+                        wasOver = over;
+                    }
+                }
                 await Task.Delay(IntervalMs, sessionCts.Token);
             }
             if (ws.State == WebSocketState.Open && (paused || sessionCts.IsCancellationRequested))
@@ -265,6 +298,17 @@ sealed class Server
             sessions.TryRemove(id, out _);
             if (Phones.TryRemove(id, out _)) NotifyStateChanged();
         }
+    }
+
+    static double? Number(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
+
+    static bool Hot(byte[] status, string part, double? limit)
+    {
+        if (limit == null) return false;
+        using var doc = JsonDocument.Parse(status);
+        return doc.RootElement.TryGetProperty(part, out var p) && p.ValueKind == JsonValueKind.Object
+            && Number(p, "tempC") >= limit;
     }
 
     static async Task Send(WebSocket ws, byte[] data, CancellationToken ct)

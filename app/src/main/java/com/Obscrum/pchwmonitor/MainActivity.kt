@@ -1,5 +1,7 @@
 package com.Obscrum.pchwmonitor
 
+import com.Obscrum.pchwmonitor.service.TempAlarm
+import com.Obscrum.pchwmonitor.data.network.Presence
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,6 +16,23 @@ import com.Obscrum.pchwmonitor.ui.navigation.AppNavHost
 import com.Obscrum.pchwmonitor.ui.theme.PcHWMonitorTheme
 
 class MainActivity : AppCompatActivity() {
+    override fun onStart() {
+        super.onStart()
+        report(hidden = false)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        report(hidden = true)
+    }
+
+    private fun report(hidden: Boolean) {
+        val prefs = TempAlarm.prefs(this)
+        fun limit(key: String, default: Int) =
+            if (prefs.getBoolean("${key}On", false)) prefs.getInt("${key}Limit", default) else null
+        Presence.update(hidden, limit("cpu", 80), limit("gpu", 83))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

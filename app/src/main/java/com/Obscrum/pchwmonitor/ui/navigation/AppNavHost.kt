@@ -212,7 +212,7 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
                             LaunchedEffect(Unit) {
                                 while (true) {
                                     delay(3000)
-                                    if (!online) viewModel.discovery.startScan()
+                                    if (!online && !com.Obscrum.pchwmonitor.data.network.Presence.hidden) viewModel.discovery.startScan()
                                     delay(9000)
                                 }
                             }
@@ -263,7 +263,10 @@ fun AppNavHost(viewModel: MonitorViewModel, modifier: Modifier = Modifier) {
                 }
 
                 composable("alerts") {
-                    AlertsScreen(onNeedBackground = { viewModel.setBackgroundConnectAll(true) })
+                    AlertsScreen(
+                        onNeedBackground = { viewModel.setBackgroundConnectAll(true) },
+                        onNoAlarms = { viewModel.setBackgroundConnectAll(false) },
+                    )
                 }
 
                 composable("settings") {

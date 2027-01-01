@@ -1,5 +1,6 @@
 package com.Obscrum.pchwmonitor.ui.dashboard
 
+import com.Obscrum.pchwmonitor.data.network.Presence
 import com.Obscrum.pchwmonitor.ui.look.Look
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.lerp
@@ -104,7 +105,7 @@ fun OneUiDashboard(
     var history by remember(title) { mutableStateOf(History()) }
     LaunchedEffect(title) {
         while (true) {
-            latest?.let { s ->
+            latest?.takeUnless { Presence.hidden }?.let { s ->
                 history = History(
                     cpu = history.cpu.push(s.cpu?.tempC),
                     gpu = history.gpu.push(s.gpu?.tempC),
@@ -113,7 +114,7 @@ fun OneUiDashboard(
                     up = history.up.push(s.net?.uploadMbPerSec),
                 )
             }
-            delay(500)
+            delay(if (Presence.hidden) 5000 else 500)
         }
     }
 
