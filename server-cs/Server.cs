@@ -252,6 +252,7 @@ sealed class Server
             // A hidden phone gets nothing unless a temperature reaches one of its limits.
             bool hidden = false, wasOver = false;
             double? cpuLimit = null, gpuLimit = null;
+            var live = 0.0; // seconds between notification readings; 0 = alerts only
             var lastSent = DateTime.MinValue;
             while (ws.State == WebSocketState.Open && !paused && !sessionCts.IsCancellationRequested)
             {
@@ -267,6 +268,7 @@ sealed class Server
                         {
                             hidden = w.GetProperty("hidden").GetBoolean();
                             cpuLimit = Number(w, "cpu");
+                            live = Number(w, "live") ?? 0;
                             gpuLimit = Number(w, "gpu");
                         }
                     }
@@ -278,7 +280,9 @@ sealed class Server
                 {
                     var over = hidden && (Hot(data, "cpu", cpuLimit) || Hot(data, "gpu", gpuLimit));
                     // One more reading after cooling down lets the phone reset its timer.
-                    if (!hidden || (over || wasOver) && DateTime.UtcNow - lastSent >= TimeSpan.FromSeconds(2))
+                    var age = DateTime.UtcNow - lastSent;
+                    if (!hidden || (over || wasOver) && age >= TimeSpan.FromSeconds(2)
+                        || live > 0 && age >= TimeSpan.FromSeconds(live))
                     {
                         await Send(ws, data, sessionCts.Token);
                         lastSent = DateTime.UtcNow;

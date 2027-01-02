@@ -2,6 +2,13 @@ package com.Obscrum.pchwmonitor.service
 
 import androidx.annotation.RequiresApi
 import android.app.NotificationChannel
+import com.Obscrum.pchwmonitor.ui.dashboard.formatSpeed
+import com.Obscrum.pchwmonitor.data.network.Presence
+import androidx.core.content.ContextCompat
+import android.widget.RemoteViews
+import android.os.PowerManager
+import android.content.IntentFilter
+import android.content.BroadcastReceiver
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -70,11 +77,23 @@ class MonitorNotificationService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var notificationManager: NotificationManager? = null
 
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            Presence.screen(intent.action == Intent.ACTION_SCREEN_ON)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         _instance = this
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         createNotificationChannel()
+        val screen = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        ContextCompat.registerReceiver(this, screenReceiver, screen, ContextCompat.RECEIVER_NOT_EXPORTED)
+        Presence.screen(getSystemService(PowerManager::class.java).isInteractive)
         _isRunning.value = true
     }
 
@@ -87,6 +106,7 @@ class MonitorNotificationService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        unregisterReceiver(screenReceiver)
         _instance = null
         scope.cancel()
         _isRunning.value = false
@@ -180,7 +200,17 @@ class MonitorNotificationService : Service() {
                     ?: getString(R.string.app_name),
             )
             .setContentText(contentText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
+            .apply {
+                if (status != null && connection == ConnectionState.CONNECTED) {
+                    // Android draws the header and background; these are the tiles inside.
+                    setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                    setCustomContentView(smallView(status))
+                    setCustomBigContentView(bigView(status))
+                } else {
+                    setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
+                }
+            }
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setContentIntent(pendingIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -235,6 +265,34 @@ class MonitorNotificationService : Service() {
             fps.onePercentLow?.let { lines.add("  " + getString(R.string.notif_line_low1, it)) }
         }
         return lines.joinToString("\n").ifEmpty { getString(R.string.notification_waiting_data) }
+    }
+
+    private fun num(value: Float?, unit: String) = if (value == null) "--" else "${value.toInt()}$unit"
+
+    private fun smallView(status: SystemStatus) = RemoteViews(packageName, R.layout.notif_small).apply {
+        setTextViewText(
+            R.id.line,
+            "CPU ${num(status.cpu?.tempC, "°")} ${num(status.cpu?.usagePct, "%")}  ·  " +
+                "GPU ${num(status.gpu?.tempC, "°")} ${num(status.gpu?.usagePct, "%")}  ·  " +
+                "RAM ${num(status.ram?.usagePct, "%")}",
+        )
+    }
+
+    private fun bigView(status: SystemStatus) = RemoteViews(packageName, R.layout.notif_big).apply {
+        setTextViewText(R.id.cpu_value, num(status.cpu?.tempC, "°"))
+        setTextViewText(R.id.cpu_sub, "${num(status.cpu?.usagePct, "%")} · ${num(status.cpu?.powerW, " W")}")
+        setTextViewText(R.id.gpu_value, num(status.gpu?.tempC, "°"))
+        setTextViewText(R.id.gpu_sub, "${num(status.gpu?.usagePct, "%")} · ${num(status.gpu?.powerW, " W")}")
+        setTextViewText(R.id.ram_value, num(status.ram?.usagePct, "%"))
+        setTextViewText(R.id.ram_sub, "${num(status.ram?.usedGb, "")} / ${num(status.ram?.totalGb, " GB")}")
+        val prefs = TempAlarm.prefs(this@MonitorNotificationService)
+        fun limit(key: String, default: Int) =
+            if (prefs.getBoolean("${key}On", false)) "${prefs.getInt("${key}Limit", default)}°" else "off"
+        setTextViewText(
+            R.id.footer,
+            "↓ ${formatSpeed(status.net?.downloadMbPerSec)}  ↑ ${formatSpeed(status.net?.uploadMbPerSec)}  ·  " +
+                "Alarm ${limit("cpu", 80)} / ${limit("gpu", 83)}",
+        )
     }
 
     private fun updateNotification() {
